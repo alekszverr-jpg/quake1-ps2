@@ -1012,7 +1012,13 @@ SetVisibilityByPassages ();
 		dv_time1 = de_time2;
 	}
 
+	#ifdef PS2_GS_WORLD_BATCH
+	VID_PS2_ViewModelCaptureBegin ();
+	#endif
 	R_DrawViewModel ();
+	#ifdef PS2_GS_WORLD_BATCH
+	VID_PS2_ViewModelCaptureEnd ();
+	#endif
 
 	if (R_COLLECT_DETAILED_TIMINGS())
 	{

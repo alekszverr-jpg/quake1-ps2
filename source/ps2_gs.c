@@ -94,6 +94,14 @@ static qword_t texture_upload_packet[64] __attribute__((aligned(64)));
 static int indexed_presenter_ready;
 #ifdef PS2_GS_WORLD_BATCH
 static int depth_buffer_ready;
+static uint32 viewmodel_texture;
+static uint32 viewmodel_texture_stride;
+static int viewmodel_texture_ready;
+static int viewmodel_overlay_active;
+static uint16 viewmodel_overlay_x;
+static uint16 viewmodel_overlay_y;
+static uint16 viewmodel_overlay_width;
+static uint16 viewmodel_overlay_height;
 #endif
 
 #define GS_TEXTURE_CACHE_SLOTS 24
@@ -381,6 +389,60 @@ static void draw_world_batch(void)
 	SEND_GS_PACKET(gs_dma_buf);
 }
 
+void gs_set_viewmodel_overlay(uint16 x, uint16 y, uint16 w, uint16 h,
+	uint32 *data)
+{
+	viewmodel_overlay_active = 0;
+	if (!viewmodel_texture_ready || !data || !w || !h ||
+		w > viewmodel_texture_stride || h > 128)
+		return;
+	upload_image(viewmodel_texture, viewmodel_texture_stride, GS_PSM_32,
+		w, h, data, w * h * sizeof(*data));
+	viewmodel_overlay_x = x;
+	viewmodel_overlay_y = y;
+	viewmodel_overlay_width = w;
+	viewmodel_overlay_height = h;
+	viewmodel_overlay_active = 1;
+}
+
+static void draw_viewmodel_overlay(void)
+{
+	if (!viewmodel_overlay_active)
+		return;
+
+	BEGIN_GS_PACKET(gs_dma_buf);
+	GIF_TAG_AD(gs_dma_buf, 14, 1, 0, 0, 0);
+	GIF_DATA_AD(gs_dma_buf, frame_1,
+		GS_FRAME(frame_buffer[draw_buffer] >> 11,
+			frame_width / 64, frame_psm, 0));
+	GIF_DATA_AD(gs_dma_buf, scissor_1, GS_SCISSOR(0, max_x, 0, max_y));
+	/* Discard transparent texels; changed view-model pixels stay opaque. */
+	GIF_DATA_AD(gs_dma_buf, test_1,
+		GS_SET_TEST(1, 6, 0, 0, 0, 0, 0, 0));
+	GIF_DATA_AD(gs_dma_buf, texflush, GS_SET_TEXFLUSH(0));
+	GIF_DATA_AD(gs_dma_buf, tex1_1,
+		GS_SET_TEX1(1, 0, 0, 0, 0, 0, 0));
+	GIF_DATA_AD(gs_dma_buf, tex0_1,
+		GS_SET_TEX0(viewmodel_texture >> 6,
+			viewmodel_texture_stride / 64, GS_PSM_32,
+			texture_log2(viewmodel_overlay_width),
+			texture_log2(viewmodel_overlay_height), 1, 1,
+			0, 0, 0, 0, 1));
+	GIF_DATA_AD(gs_dma_buf, clamp_1,
+		GS_SET_CLAMP(1, 1, 0, viewmodel_overlay_width - 1,
+			0, viewmodel_overlay_height - 1));
+	GIF_DATA_AD(gs_dma_buf, prim,
+		GS_PRIM(PRIM_SPRITE, 0, 1, 0, 0, 0, 1, 0, 0));
+	GIF_DATA_AD(gs_dma_buf, rgbaq, GS_RGBAQ(128, 128, 128, 128, 0));
+	draw_indexed_sprite(0, 0, viewmodel_overlay_width,
+		viewmodel_overlay_height, viewmodel_overlay_x, viewmodel_overlay_y,
+		viewmodel_overlay_x + viewmodel_overlay_width,
+		viewmodel_overlay_y + viewmodel_overlay_height);
+	GIF_DATA_AD(gs_dma_buf, test_1,
+		GS_SET_TEST(0, 0, 0, 0, 0, 0, 0, 0));
+	SEND_GS_PACKET(gs_dma_buf);
+}
+
 void PS2_GS_WorldBatchAdd(int texture_slot, const void *texture_key,
 	int texture_width, int texture_height,
 	const unsigned char *texture_pixels,
@@ -634,6 +696,14 @@ void gs_init(GS_MODE mode)
 			GS_PSMZ_16, GRAPH_ALIGN_PAGE);
 		depth_buffer_ready = address >= 0;
 		depth_buffer = depth_buffer_ready ? (uint32)address : 0;
+	}
+	viewmodel_texture_stride = mode.width >= 640 ? 256 : 128;
+	{
+		int address = graph_vram_allocate(viewmodel_texture_stride, 128,
+			GS_PSM_32, GRAPH_ALIGN_PAGE);
+		viewmodel_texture_ready = address >= 0;
+		viewmodel_texture = viewmodel_texture_ready ? (uint32)address : 0;
+		viewmodel_overlay_active = 0;
 	}
 	#endif
 	/*
@@ -916,6 +986,7 @@ void put_image8(uint16 w, uint16 h, unsigned char *data,
 #endif
 #ifdef PS2_GS_WORLD_BATCH
 	draw_world_batch();
+	draw_viewmodel_overlay();
 #endif
 
 	graph_wait_vsync();

@@ -83,6 +83,56 @@ static uint32 tmp[BASEWIDTH*BASEHEIGHT] __attribute__((aligned(64)));
  */
 static uint32 palette32[256];
 
+#ifdef PS2_GS_WORLD_BATCH
+#define PS2_VIEWMODEL_OVERLAY_WIDTH (BASEWIDTH * 2 / 5)
+#define PS2_VIEWMODEL_OVERLAY_HEIGHT 128
+static byte viewmodel_before[PS2_VIEWMODEL_OVERLAY_WIDTH *
+	PS2_VIEWMODEL_OVERLAY_HEIGHT] __attribute__((aligned(64)));
+static byte viewmodel_pixels[PS2_VIEWMODEL_OVERLAY_WIDTH *
+	PS2_VIEWMODEL_OVERLAY_HEIGHT] __attribute__((aligned(64)));
+static byte viewmodel_mask[PS2_VIEWMODEL_OVERLAY_WIDTH *
+	PS2_VIEWMODEL_OVERLAY_HEIGHT] __attribute__((aligned(64)));
+static uint32 viewmodel_rgba[PS2_VIEWMODEL_OVERLAY_WIDTH *
+	PS2_VIEWMODEL_OVERLAY_HEIGHT] __attribute__((aligned(64)));
+static int viewmodel_capture_x;
+static int viewmodel_capture_y;
+static int viewmodel_overlay_active;
+
+void VID_PS2_ViewModelCaptureBegin(void)
+{
+	int y;
+	int bottom = vid.height - sb_lines;
+	viewmodel_capture_x = (vid.width - PS2_VIEWMODEL_OVERLAY_WIDTH) / 2;
+	viewmodel_capture_y = bottom - PS2_VIEWMODEL_OVERLAY_HEIGHT;
+	if (viewmodel_capture_y < 0)
+		viewmodel_capture_y = 0;
+	for (y = 0; y < PS2_VIEWMODEL_OVERLAY_HEIGHT; ++y)
+		memcpy(viewmodel_before + y * PS2_VIEWMODEL_OVERLAY_WIDTH,
+			vid.buffer + (viewmodel_capture_y + y) * vid.rowbytes +
+			viewmodel_capture_x, PS2_VIEWMODEL_OVERLAY_WIDTH);
+}
+
+void VID_PS2_ViewModelCaptureEnd(void)
+{
+	int changed = 0;
+	int x;
+	int y;
+	for (y = 0; y < PS2_VIEWMODEL_OVERLAY_HEIGHT; ++y)
+	{
+		byte *source = vid.buffer + (viewmodel_capture_y + y) *
+			vid.rowbytes + viewmodel_capture_x;
+		for (x = 0; x < PS2_VIEWMODEL_OVERLAY_WIDTH; ++x)
+		{
+			int offset = y * PS2_VIEWMODEL_OVERLAY_WIDTH + x;
+			viewmodel_pixels[offset] = source[x];
+			viewmodel_mask[offset] = source[x] != viewmodel_before[offset];
+			changed += viewmodel_mask[offset];
+		}
+	}
+	viewmodel_overlay_active = changed != 0;
+}
+#endif
+
 #ifdef PS2_DIAGNOSTIC_METRICS
 static float metrics_frame_ms;
 static float metrics_ee_ms;
@@ -309,6 +359,25 @@ void	VID_Update (vrect_t *rects)
 	#ifdef PS2_DIAGNOSTIC_METRICS
 	convert_end = Sys_FloatTime();
 	upload_start = convert_end;
+	#endif
+	#ifdef PS2_GS_WORLD_BATCH
+	if (viewmodel_overlay_active)
+	{
+		int overlay_pixels = PS2_VIEWMODEL_OVERLAY_WIDTH *
+			PS2_VIEWMODEL_OVERLAY_HEIGHT;
+		for (x = 0; x < overlay_pixels; ++x)
+			viewmodel_rgba[x] = viewmodel_mask[x]
+				? ((palette32[viewmodel_pixels[x]] & 0x00FFFFFF) |
+					0x80000000)
+				: 0;
+		gs_set_viewmodel_overlay(viewmodel_capture_x, viewmodel_capture_y,
+			PS2_VIEWMODEL_OVERLAY_WIDTH, PS2_VIEWMODEL_OVERLAY_HEIGHT,
+			viewmodel_rgba);
+	}
+	else
+	{
+		gs_set_viewmodel_overlay(0, 0, 0, 0, NULL);
+	}
 	#endif
 	put_image8(vid.width, vid.height, vid.buffer, hud_top, hud_source_x);
 	#else

@@ -83,3 +83,8 @@ int VID_SetMode (int modenum, unsigned char *palette);
 void VID_HandlePause (qboolean pause);
 // called only on Win32, when pause happens, so the mouse can be released
 
+#ifdef PS2_GS_WORLD_BATCH
+void VID_PS2_ViewModelCaptureBegin(void);
+void VID_PS2_ViewModelCaptureEnd(void);
+#endif
+

@@ -29,6 +29,9 @@ and the project follows [Semantic Versioning](https://semver.org/).
   depth testing for direct world geometry.
 - Added a `WB` counter to the metrics overlay for the number of selected
   direct-world surfaces in each frame.
+- Added a transparent PSMCT32 view-model layer that captures only pixels
+  changed by the software view-model pass and composites them after direct GS
+  world surfaces.
 
 ### Changed
 
@@ -57,11 +60,14 @@ and the project follows [Semantic Versioning](https://semver.org/).
   were eliminated by matching probe selection to visible software spans.
 - Confirmed the bounded batch selects from zero to nineteen surfaces across
   three repeatable scenes without unbounded geometry or texture artifacts.
+- Confirmed the software view model remains correctly visible over direct GS
+  world surfaces in repeatable scenes containing zero, four, and seventeen
+  selected batch surfaces.
 
 ### Known issues
 
-- The experimental world batch is drawn after the complete software frame, so
-  direct world geometry can cover the software-rendered view model.
+- The view model is protected by a transparent software-capture overlay; its
+  geometry and texture are not submitted directly through the GS path yet.
 - Direct world surfaces currently use unlit base textures; static and dynamic
   lightmap blending has not been ported to the GS path yet.
 

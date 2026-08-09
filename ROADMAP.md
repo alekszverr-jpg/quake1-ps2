@@ -60,6 +60,8 @@ corrected; PAL and 480p remain to be validated.
 - [ ] Transform and submit textured triangle fans through VU1/GIF.
 - [x] Add a shared 16-bit GS depth buffer with a per-frame clear and hardware
   depth testing for the experimental world batch.
+- [x] Preserve the software-rendered view model in a transparent layer
+  composited after direct GS world surfaces.
 - [ ] Upload and blend static and dynamic lightmaps.
 - [ ] Port sky, turbulent water, alias models, sprites, particles, and the
   view model, retaining the software path until feature parity is reached.
@@ -70,8 +72,10 @@ The current v0.5.0 hybrid keeps software rendering as its correctness base,
 presents the 8-bit framebuffer through a palette-indexed GS texture, and can
 then draw a bounded set of visible BSP surfaces directly through GIF using
 resident PSMT8 textures and hardware depth testing. VU1 transformation,
-lightmaps, and separation of the world and view-model passes remain before
-the direct renderer can replace the corresponding software passes.
+lightmaps, and direct GS rendering of alias models remain before the hardware
+renderer can replace the corresponding software passes. Until then, changed
+software view-model pixels are captured into a transparent PSMCT32 layer and
+composited after the direct world batch.
 
 ## 0.6.0 — Input
 

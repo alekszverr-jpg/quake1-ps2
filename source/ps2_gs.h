@@ -498,6 +498,10 @@ extern void fill_rect(uint16 x0, uint16 y0, uint16 x1, uint16 y1);
 extern void gs_set_texture_palette(const unsigned char *palette);
 extern void put_image8(uint16 w, uint16 h, unsigned char *data,
 	int hud_top, int hud_source_x);
+#ifdef PS2_GS_WORLD_BATCH
+extern void gs_set_viewmodel_overlay(uint16 x, uint16 y, uint16 w, uint16 h,
+	uint32 *data);
+#endif
 #endif
 
 #ifdef __cplusplus
