@@ -101,12 +101,17 @@ typedef struct gs_texture_slot_s
 	const void *key;
 	uint32 address;
 	uint32 last_used;
+	uint16 width;
+	uint16 height;
 } gs_texture_slot_t;
 
 static gs_texture_slot_t texture_cache[GS_TEXTURE_CACHE_SLOTS];
 static ps2_gs_texture_stats_t texture_stats;
 static uint32 texture_use_serial;
 static int texture_cache_ready;
+#ifdef PS2_GS_TEXTURE_PROBE
+static int texture_probe_slot;
+#endif
 
 static int texture_log2(uint32 value)
 {
@@ -154,6 +159,39 @@ static void draw_indexed_sprite(uint16 source_x0, uint16 source_y0,
 		GS_XYZ2(dest_x1 << 4, dest_y1 << 4, 0));
 }
 
+#ifdef PS2_GS_TEXTURE_PROBE
+static void draw_texture_probe(void)
+{
+	gs_texture_slot_t *slot;
+	uint16 size = 48;
+	uint16 x0;
+
+	if (texture_probe_slot < 0 || texture_probe_slot >= GS_TEXTURE_CACHE_SLOTS)
+		return;
+
+	slot = &texture_cache[texture_probe_slot];
+	x0 = max_x + 1 - size;
+	BEGIN_GS_PACKET(gs_dma_buf);
+	GIF_TAG_AD(gs_dma_buf, 11, 1, 0, 0, 0);
+	GIF_DATA_AD(gs_dma_buf, texflush, GS_SET_TEXFLUSH(0));
+	GIF_DATA_AD(gs_dma_buf, texclut, GS_SET_TEXCLUT(1, 0, 0));
+	GIF_DATA_AD(gs_dma_buf, tex1_1, GS_SET_TEX1(1, 0, 0, 0, 0, 0, 0));
+	GIF_DATA_AD(gs_dma_buf, tex0_1,
+		GS_SET_TEX0(slot->address >> 6, GS_TEXTURE_SLOT_WIDTH / 64,
+			GS_PSM_8, texture_log2(slot->width),
+			texture_log2(slot->height), 1, 1, texture_clut >> 6,
+			GS_PSM_32, 0, 0, 1));
+	GIF_DATA_AD(gs_dma_buf, clamp_1,
+		GS_SET_CLAMP(1, 1, 0, slot->width - 1, 0, slot->height - 1));
+	GIF_DATA_AD(gs_dma_buf, prim,
+		GS_PRIM(PRIM_SPRITE, 0, 1, 0, 0, 0, 1, 0, 0));
+	GIF_DATA_AD(gs_dma_buf, rgbaq, GS_RGBAQ(128, 128, 128, 128, 0));
+	draw_indexed_sprite(0, 0, slot->width, slot->height,
+		x0, 0, max_x + 1, size);
+	SEND_GS_PACKET(gs_dma_buf);
+}
+#endif
+
 void PS2_GS_TextureCacheReset(void)
 {
 	int i;
@@ -170,6 +208,9 @@ void PS2_GS_TextureCacheReset(void)
 void PS2_GS_TextureCacheBeginFrame(void)
 {
 	memset(&texture_stats, 0, sizeof(texture_stats));
+#ifdef PS2_GS_TEXTURE_PROBE
+	texture_probe_slot = -1;
+#endif
 }
 
 const ps2_gs_texture_stats_t *PS2_GS_GetTextureStats(void)
@@ -206,6 +247,10 @@ int PS2_GS_TextureCacheTouch(const void *key, int width, int height,
 		{
 			texture_cache[i].last_used = texture_use_serial;
 			texture_stats.hits++;
+#ifdef PS2_GS_TEXTURE_PROBE
+			if (texture_probe_slot < 0)
+				texture_probe_slot = i;
+#endif
 			return i;
 		}
 		if (!texture_cache[i].key && candidate < 0)
@@ -229,7 +274,14 @@ int PS2_GS_TextureCacheTouch(const void *key, int width, int height,
 		GS_PSM_8, width, height, (void *)pixels, width * height);
 	texture_cache[candidate].key = key;
 	texture_cache[candidate].last_used = texture_use_serial;
+	texture_cache[candidate].width = width;
+	texture_cache[candidate].height = height;
 	texture_stats.uploads++;
+
+#ifdef PS2_GS_TEXTURE_PROBE
+	if (texture_probe_slot < 0)
+		texture_probe_slot = candidate;
+#endif
 	return candidate;
 }
 
@@ -528,6 +580,10 @@ void put_image8(uint16 w, uint16 h, unsigned char *data,
 		draw_indexed_sprite(0, 0, w, h, 0, 0, w, h);
 	}
 	SEND_GS_PACKET(gs_dma_buf);
+
+#ifdef PS2_GS_TEXTURE_PROBE
+	draw_texture_probe();
+#endif
 
 	graph_wait_vsync();
 	GS_SET_DISPFB2(frame_buffer[draw_buffer] >> 11,

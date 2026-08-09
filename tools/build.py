@@ -151,6 +151,11 @@ def parse_args() -> argparse.Namespace:
         help="draw PS2 frame-stage timing metrics on screen",
     )
     parser.add_argument(
+        "--gs-texture-probe",
+        action="store_true",
+        help="draw one cached Quake texture directly through GS",
+    )
+    parser.add_argument(
         "--jobs",
         type=int,
         default=max(1, os.cpu_count() or 1),
@@ -221,6 +226,8 @@ def main() -> int:
         build_profile = f"{build_profile}-{args.internal_width}"
     if args.metrics:
         build_profile = f"{build_profile}-metrics"
+    if args.gs_texture_probe:
+        build_profile = f"{build_profile}-texture-probe"
     if args.span_block != 16:
         build_profile = f"{build_profile}-span{args.span_block}"
     build_dir = ROOT / "build" / build_profile
@@ -280,6 +287,10 @@ def main() -> int:
         common_flags.append("-DPS2_DIAGNOSTIC_METRICS")
     if args.renderer == "gs":
         common_flags.append("-DPS2_EXPERIMENTAL_GS")
+    if args.gs_texture_probe:
+        if args.renderer != "gs":
+            raise ValueError("--gs-texture-probe requires --renderer gs")
+        common_flags.append("-DPS2_GS_TEXTURE_PROBE")
 
     compile_jobs: list[tuple[Path, Path]] = []
     for index, source in enumerate(sources):
