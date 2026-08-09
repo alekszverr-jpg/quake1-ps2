@@ -170,6 +170,11 @@ typedef struct gs_world_batch_surface_s
 	int texture_width;
 	int texture_height;
 	const unsigned char *texture_pixels;
+	int lightmap_width;
+	int lightmap_height;
+	const unsigned char *lightmap_samples;
+	unsigned char lightmap_styles[4];
+	int lightmap_dynamic;
 	int vertex_count;
 	ps2_gs_screen_vertex_t vertices[PS2_GS_WORLD_PROBE_MAX_VERTS];
 } gs_world_batch_surface_t;
@@ -446,6 +451,9 @@ static void draw_viewmodel_overlay(void)
 void PS2_GS_WorldBatchAdd(int texture_slot, const void *texture_key,
 	int texture_width, int texture_height,
 	const unsigned char *texture_pixels,
+	int lightmap_width, int lightmap_height,
+	const unsigned char *lightmap_samples,
+	const unsigned char *lightmap_styles, int lightmap_dynamic,
 	const ps2_gs_screen_vertex_t *vertices, int vertex_count)
 {
 	gs_world_batch_surface_t *surface;
@@ -461,6 +469,18 @@ void PS2_GS_WorldBatchAdd(int texture_slot, const void *texture_key,
 	surface->texture_width = texture_width;
 	surface->texture_height = texture_height;
 	surface->texture_pixels = texture_pixels;
+	surface->lightmap_width = lightmap_width;
+	surface->lightmap_height = lightmap_height;
+	surface->lightmap_samples = lightmap_samples;
+	memcpy(surface->lightmap_styles, lightmap_styles,
+		sizeof(surface->lightmap_styles));
+	surface->lightmap_dynamic = lightmap_dynamic;
+	if (lightmap_samples && lightmap_width > 0 && lightmap_height > 0)
+	{
+		texture_stats.lightmap_surfaces++;
+		texture_stats.lightmap_texels += lightmap_width * lightmap_height;
+		texture_stats.lightmap_dynamic += lightmap_dynamic != 0;
+	}
 	surface->vertex_count = vertex_count;
 	memcpy(surface->vertices, vertices,
 		vertex_count * sizeof(surface->vertices[0]));
@@ -469,10 +489,15 @@ void PS2_GS_WorldBatchAdd(int texture_slot, const void *texture_key,
 void PS2_GS_WorldBatchAdd(int texture_slot, const void *texture_key,
 	int texture_width, int texture_height,
 	const unsigned char *texture_pixels,
+	int lightmap_width, int lightmap_height,
+	const unsigned char *lightmap_samples,
+	const unsigned char *lightmap_styles, int lightmap_dynamic,
 	const ps2_gs_screen_vertex_t *vertices, int vertex_count)
 {
 	(void)texture_slot; (void)texture_key; (void)texture_width;
 	(void)texture_height; (void)texture_pixels; (void)vertices;
+	(void)lightmap_width; (void)lightmap_height; (void)lightmap_samples;
+	(void)lightmap_styles; (void)lightmap_dynamic;
 	(void)vertex_count;
 }
 #endif

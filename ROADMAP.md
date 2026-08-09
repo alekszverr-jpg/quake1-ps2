@@ -62,6 +62,8 @@ corrected; PAL and 480p remain to be validated.
   depth testing for the experimental world batch.
 - [x] Preserve the software-rendered view model in a transparent layer
   composited after direct GS world surfaces.
+- [x] Carry lightmap dimensions, sample/style references, and dynamic-light
+  state with every selected GS world surface.
 - [ ] Upload and blend static and dynamic lightmaps.
 - [ ] Port sky, turbulent water, alias models, sprites, particles, and the
   view model, retaining the software path until feature parity is reached.

@@ -115,6 +115,9 @@ static void PS2_GS_ConsiderWorldSurface(surf_t *draw_surface,
 	#ifdef PS2_GS_WORLD_BATCH
 	PS2_GS_WorldBatchAdd(texture_slot, texture, texture->width,
 		texture->height, (byte *)texture + texture->offsets[0],
+		(surface->extents[0] >> 4) + 1,
+		(surface->extents[1] >> 4) + 1, surface->samples,
+		surface->styles, surface->dlightframe == r_framecount,
 		vertices, poly->numverts);
 	#else
 	PS2_GS_WorldProbeConsider(texture_slot, texture, texture->width,

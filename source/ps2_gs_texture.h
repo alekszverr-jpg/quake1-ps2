@@ -18,6 +18,9 @@ typedef struct ps2_gs_texture_stats_s
 	int world_queued;
 	int world_drawn;
 	int world_triangles;
+	int lightmap_surfaces;
+	int lightmap_dynamic;
+	int lightmap_texels;
 } ps2_gs_texture_stats_t;
 
 #define PS2_GS_WORLD_PROBE_MAX_VERTS 16
@@ -44,6 +47,9 @@ void PS2_GS_WorldProbeConsider(int texture_slot, const void *texture_key,
 void PS2_GS_WorldBatchAdd(int texture_slot, const void *texture_key,
 	int texture_width, int texture_height,
 	const unsigned char *texture_pixels,
+	int lightmap_width, int lightmap_height,
+	const unsigned char *lightmap_samples,
+	const unsigned char *lightmap_styles, int lightmap_dynamic,
 	const ps2_gs_screen_vertex_t *vertices, int vertex_count);
 
 #endif

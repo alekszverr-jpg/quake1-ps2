@@ -32,6 +32,8 @@ and the project follows [Semantic Versioning](https://semver.org/).
 - Added a transparent PSMCT32 view-model layer that captures only pixels
   changed by the software view-model pass and composites them after direct GS
   world surfaces.
+- Added per-surface lightmap dimensions, sample/style references, and dynamic
+  light state to the experimental GS world queue, plus `LM` diagnostics.
 
 ### Changed
 
@@ -63,6 +65,8 @@ and the project follows [Semantic Versioning](https://semver.org/).
 - Confirmed the software view model remains correctly visible over direct GS
   world surfaces in repeatable scenes containing zero, four, and seventeen
   selected batch surfaces.
+- Confirmed every selected GS surface in three repeatable scenes exposes valid
+  static lightmap data (`19/19`, `0/0`, and `4/4` selected/lightmapped).
 
 ### Known issues
 
