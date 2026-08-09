@@ -21,6 +21,8 @@ and the project follows [Semantic Versioning](https://semver.org/).
 - Added a bounded 24-slot PSMT8 LRU cache that streams visible Quake world
   textures to GS VRAM in preparation for direct polygon submission.
 - Added per-frame texture upload/touch counters to the diagnostic overlay.
+- Added optional cached-texture and projected-world-polygon GS probes for
+  validating texture uploads and direct BSP triangle submission independently.
 
 ### Changed
 
@@ -29,12 +31,22 @@ and the project follows [Semantic Versioning](https://semver.org/).
   complete frame to 32-bit RGBA on the EE.
 - Preserve the validated 640-pixel HUD correction when the indexed frame is
   presented as one or two textured GS sprites.
+- Use perspective-correct `STQ` coordinates and explicit triangles in the
+  projected world probe, and reject surfaces whose polygon is mostly hidden
+  according to the software renderer's visible spans.
 
 ### Performance
 
 - Reduced framebuffer DMA traffic in the experimental profile from four
   bytes per pixel to one byte per pixel and removed its full-frame EE palette
   conversion loop.
+
+### Validation
+
+- Confirmed cached PSMT8 textures update correctly without per-frame uploads.
+- Confirmed a projected BSP surface can be submitted directly through GS with
+  correct geometry and perspective texturing; hidden-polygon overlay artifacts
+  were eliminated by matching probe selection to visible software spans.
 
 ## [0.4.3] - 2026-08-09
 

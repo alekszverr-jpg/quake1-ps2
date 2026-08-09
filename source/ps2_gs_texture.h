@@ -17,10 +17,25 @@ typedef struct ps2_gs_texture_stats_s
 	int rejected;
 } ps2_gs_texture_stats_t;
 
+#define PS2_GS_WORLD_PROBE_MAX_VERTS 16
+
+typedef struct ps2_gs_screen_vertex_s
+{
+	unsigned short x;
+	unsigned short y;
+	float s;
+	float t;
+	float q;
+} ps2_gs_screen_vertex_t;
+
 void PS2_GS_TextureCacheReset(void);
 void PS2_GS_TextureCacheBeginFrame(void);
 int PS2_GS_TextureCacheTouch(const void *key, int width, int height,
 	const unsigned char *pixels);
 const ps2_gs_texture_stats_t *PS2_GS_GetTextureStats(void);
+void PS2_GS_WorldProbeConsider(int texture_slot, const void *texture_key,
+	int texture_width, int texture_height,
+	const ps2_gs_screen_vertex_t *vertices, int vertex_count,
+	float screen_area);
 
 #endif

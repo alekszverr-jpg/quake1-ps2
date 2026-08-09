@@ -74,7 +74,7 @@ void gs_set_crtc(unsigned char int_mode, unsigned char ntsc_pal_vesa, unsigned c
 #define FRAME			1
 #define FIELD			2
 
-DECLARE_GS_PACKET(gs_dma_buf,50);
+DECLARE_GS_PACKET(gs_dma_buf,160);
 
 static uint16	max_x;
 static uint16	max_y;
@@ -111,6 +111,41 @@ static uint32 texture_use_serial;
 static int texture_cache_ready;
 #ifdef PS2_GS_TEXTURE_PROBE
 static int texture_probe_slot;
+#endif
+#ifdef PS2_GS_WORLD_PROBE
+static uint32 float_bits(float value)
+{
+	union
+	{
+		float f;
+		uint32 u;
+	} converted;
+	converted.f = value;
+	return converted.u;
+}
+
+static uint64 pack_st(float s, float t)
+{
+	return (uint64)float_bits(s) | ((uint64)float_bits(t) << 32);
+}
+
+static uint64 pack_rgbaq(float q)
+{
+	return GS_RGBAQ(128, 128, 128, 128, float_bits(q));
+}
+
+typedef struct gs_world_probe_s
+{
+	int slot;
+	const void *key;
+	int texture_width;
+	int texture_height;
+	int vertex_count;
+	float screen_area;
+	ps2_gs_screen_vertex_t vertices[PS2_GS_WORLD_PROBE_MAX_VERTS];
+} gs_world_probe_t;
+
+static gs_world_probe_t world_probe;
 #endif
 
 static int texture_log2(uint32 value)
@@ -192,6 +227,95 @@ static void draw_texture_probe(void)
 }
 #endif
 
+#ifdef PS2_GS_WORLD_PROBE
+static void draw_world_probe(void)
+{
+	gs_texture_slot_t *slot;
+	int i;
+	int triangle_vertex_count;
+	int register_count;
+
+	if (world_probe.slot < 0 ||
+		world_probe.slot >= GS_TEXTURE_CACHE_SLOTS ||
+		world_probe.vertex_count < 3)
+		return;
+
+	slot = &texture_cache[world_probe.slot];
+	if (slot->key != world_probe.key)
+		return;
+
+	triangle_vertex_count = (world_probe.vertex_count - 2) * 3;
+	register_count = 6 + triangle_vertex_count * 3;
+	BEGIN_GS_PACKET(gs_dma_buf);
+	GIF_TAG_AD(gs_dma_buf, register_count, 1, 0, 0, 0);
+	GIF_DATA_AD(gs_dma_buf, texflush, GS_SET_TEXFLUSH(0));
+	GIF_DATA_AD(gs_dma_buf, texclut, GS_SET_TEXCLUT(1, 0, 0));
+	GIF_DATA_AD(gs_dma_buf, tex1_1, GS_SET_TEX1(1, 0, 0, 0, 0, 0, 0));
+	GIF_DATA_AD(gs_dma_buf, tex0_1,
+		GS_SET_TEX0(slot->address >> 6, GS_TEXTURE_SLOT_WIDTH / 64,
+			GS_PSM_8, texture_log2(world_probe.texture_width),
+			texture_log2(world_probe.texture_height), 1, 1,
+			texture_clut >> 6, GS_PSM_32, 0, 0, 1));
+	/* Repeat both axes: Quake BSP texture coordinates commonly exceed 0..1. */
+	GIF_DATA_AD(gs_dma_buf, clamp_1, GS_SET_CLAMP(0, 0, 0, 0, 0, 0));
+	GIF_DATA_AD(gs_dma_buf, prim,
+		GS_PRIM(PRIM_TRI, 0, 1, 0, 0, 0, 0, 0, 0));
+	for (i = 1; i < world_probe.vertex_count - 1; ++i)
+	{
+		int indices[3];
+		int corner;
+		indices[0] = 0;
+		indices[1] = i;
+		indices[2] = i + 1;
+		for (corner = 0; corner < 3; ++corner)
+		{
+			ps2_gs_screen_vertex_t *vertex =
+				&world_probe.vertices[indices[corner]];
+			/* ST must precede RGBAQ so the matching Q is active at XYZ kick. */
+			GIF_DATA_AD(gs_dma_buf, st, pack_st(vertex->s, vertex->t));
+			GIF_DATA_AD(gs_dma_buf, rgbaq, pack_rgbaq(vertex->q));
+			GIF_DATA_AD(gs_dma_buf, xyz2,
+				GS_XYZ2(vertex->x, vertex->y, 0));
+		}
+	}
+	SEND_GS_PACKET(gs_dma_buf);
+}
+
+void PS2_GS_WorldProbeConsider(int texture_slot, const void *texture_key,
+	int texture_width, int texture_height,
+	const ps2_gs_screen_vertex_t *vertices, int vertex_count,
+	float screen_area)
+{
+	if (texture_slot < 0 || !texture_key || !vertices || vertex_count < 3 ||
+		vertex_count > PS2_GS_WORLD_PROBE_MAX_VERTS ||
+		screen_area <= world_probe.screen_area)
+		return;
+
+	world_probe.slot = texture_slot;
+	world_probe.key = texture_key;
+	world_probe.texture_width = texture_width;
+	world_probe.texture_height = texture_height;
+	world_probe.vertex_count = vertex_count;
+	world_probe.screen_area = screen_area;
+	memcpy(world_probe.vertices, vertices,
+		vertex_count * sizeof(world_probe.vertices[0]));
+}
+#else
+void PS2_GS_WorldProbeConsider(int texture_slot, const void *texture_key,
+	int texture_width, int texture_height,
+	const ps2_gs_screen_vertex_t *vertices, int vertex_count,
+	float screen_area)
+{
+	(void)texture_slot;
+	(void)texture_key;
+	(void)texture_width;
+	(void)texture_height;
+	(void)vertices;
+	(void)vertex_count;
+	(void)screen_area;
+}
+#endif
+
 void PS2_GS_TextureCacheReset(void)
 {
 	int i;
@@ -210,6 +334,10 @@ void PS2_GS_TextureCacheBeginFrame(void)
 	memset(&texture_stats, 0, sizeof(texture_stats));
 #ifdef PS2_GS_TEXTURE_PROBE
 	texture_probe_slot = -1;
+#endif
+#ifdef PS2_GS_WORLD_PROBE
+	memset(&world_probe, 0, sizeof(world_probe));
+	world_probe.slot = -1;
 #endif
 }
 
@@ -583,6 +711,9 @@ void put_image8(uint16 w, uint16 h, unsigned char *data,
 
 #ifdef PS2_GS_TEXTURE_PROBE
 	draw_texture_probe();
+#endif
+#ifdef PS2_GS_WORLD_PROBE
+	draw_world_probe();
 #endif
 
 	graph_wait_vsync();

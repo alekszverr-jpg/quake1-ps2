@@ -22,11 +22,100 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 #include "quakedef.h"
 #include "d_local.h"
 #ifdef PS2_EXPERIMENTAL_GS
+#include <math.h>
+#include "ps2_gs_mesh.h"
 #include "ps2_gs_texture.h"
 extern texture_t *R_TextureAnimation(texture_t *base);
 #endif
 
 static int	miplevel;
+
+#ifdef PS2_GS_WORLD_PROBE
+static void PS2_GS_ConsiderWorldSurface(surf_t *draw_surface,
+	msurface_t *surface, texture_t *texture, int texture_slot)
+{
+	ps2_gs_poly_t *poly = surface->ps2_gs_poly;
+	ps2_gs_screen_vertex_t vertices[PS2_GS_WORLD_PROBE_MAX_VERTS];
+	espan_t *span;
+	float area = 0.0f;
+	float visible_area = 0.0f;
+	float min_s = 999999.0f;
+	float min_t = 999999.0f;
+	float s_offset;
+	float t_offset;
+	int i;
+
+	if (!poly || poly->numverts < 3 ||
+		poly->numverts > PS2_GS_WORLD_PROBE_MAX_VERTS)
+		return;
+
+	for (i = 0; i < poly->numverts; ++i)
+	{
+		vec3_t local;
+		vec3_t transformed;
+		float screen_x;
+		float screen_y;
+		float inverse_z;
+
+		VectorSubtract(poly->verts[i].position, r_origin, local);
+		TransformVector(local, transformed);
+		if (transformed[2] < 8.0f)
+			return;
+
+		inverse_z = 1.0f / transformed[2];
+		screen_x = xcenter + xscale * transformed[0] * inverse_z;
+		screen_y = ycenter - yscale * transformed[1] * inverse_z;
+		if (screen_x < r_refdef.fvrectx_adj ||
+			screen_x > r_refdef.fvrectright_adj ||
+			screen_y < r_refdef.fvrecty_adj ||
+			screen_y > r_refdef.fvrectbottom_adj)
+			return;
+
+		vertices[i].x = (unsigned short)(screen_x * 16.0f);
+		vertices[i].y = (unsigned short)(screen_y * 16.0f);
+		vertices[i].q = inverse_z;
+		if (poly->verts[i].texcoord[0] < min_s)
+			min_s = poly->verts[i].texcoord[0];
+		if (poly->verts[i].texcoord[1] < min_t)
+			min_t = poly->verts[i].texcoord[1];
+	}
+
+	s_offset = floorf(min_s);
+	t_offset = floorf(min_t);
+	for (i = 0; i < poly->numverts; ++i)
+	{
+		int next = (i + 1) % poly->numverts;
+		float s = poly->verts[i].texcoord[0] - s_offset;
+		float t = poly->verts[i].texcoord[1] - t_offset;
+
+		/* Keep the diagnostic sample bounded to a few repeated texture cycles. */
+		if (s < 0.0f || t < 0.0f || s >= 16.0f || t >= 16.0f)
+			return;
+		/* GS interpolates S, T and Q, then samples at S/Q and T/Q. */
+		vertices[i].s = s * vertices[i].q;
+		vertices[i].t = t * vertices[i].q;
+		area += (vertices[i].x / 16.0f) * (vertices[next].y / 16.0f) -
+			(vertices[next].x / 16.0f) * (vertices[i].y / 16.0f);
+	}
+	area = fabsf(area) * 0.5f;
+	if (area < 256.0f)
+		return;
+
+	/*
+	 * A surf can own a large polygon while only a small, irregular portion of
+	 * it survives Quake's edge scan.  The one-polygon GS probe has no world
+	 * depth buffer yet, so drawing such a polygon would cover its occluders.
+	 * Prefer surfaces whose projected polygon is substantially visible.
+	 */
+	for (span = draw_surface->spans; span; span = span->pnext)
+		visible_area += span->count;
+	if (visible_area < area * 0.70f)
+		return;
+
+	PS2_GS_WorldProbeConsider(texture_slot, texture, texture->width,
+		texture->height, vertices, poly->numverts, visible_area);
+}
+#endif
 
 float		scale_for_mip;
 int			screenwidth;
@@ -325,9 +414,17 @@ void D_DrawSurfaces (void)
 				pface = s->data;
 				#ifdef PS2_EXPERIMENTAL_GS
 				gs_texture = R_TextureAnimation(pface->texinfo->texture);
-				PS2_GS_TextureCacheTouch(gs_texture, gs_texture->width,
+				{
+				int gs_texture_slot = PS2_GS_TextureCacheTouch(gs_texture,
+					gs_texture->width,
 					gs_texture->height,
 					(byte *)gs_texture + gs_texture->offsets[0]);
+				#ifdef PS2_GS_WORLD_PROBE
+				if (!s->insubmodel)
+					PS2_GS_ConsiderWorldSurface(s, pface, gs_texture,
+						gs_texture_slot);
+				#endif
+				}
 				#endif
 				miplevel = D_MipLevelForScale (s->nearzi * scale_for_mip
 				* pface->texinfo->mipadjust);

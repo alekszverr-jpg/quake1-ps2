@@ -156,6 +156,11 @@ def parse_args() -> argparse.Namespace:
         help="draw one cached Quake texture directly through GS",
     )
     parser.add_argument(
+        "--gs-world-probe",
+        action="store_true",
+        help="draw one projected BSP polygon directly through GS",
+    )
+    parser.add_argument(
         "--jobs",
         type=int,
         default=max(1, os.cpu_count() or 1),
@@ -228,6 +233,8 @@ def main() -> int:
         build_profile = f"{build_profile}-metrics"
     if args.gs_texture_probe:
         build_profile = f"{build_profile}-texture-probe"
+    if args.gs_world_probe:
+        build_profile = f"{build_profile}-world-probe"
     if args.span_block != 16:
         build_profile = f"{build_profile}-span{args.span_block}"
     build_dir = ROOT / "build" / build_profile
@@ -291,6 +298,10 @@ def main() -> int:
         if args.renderer != "gs":
             raise ValueError("--gs-texture-probe requires --renderer gs")
         common_flags.append("-DPS2_GS_TEXTURE_PROBE")
+    if args.gs_world_probe:
+        if args.renderer != "gs":
+            raise ValueError("--gs-world-probe requires --renderer gs")
+        common_flags.append("-DPS2_GS_WORLD_PROBE")
 
     compile_jobs: list[tuple[Path, Path]] = []
     for index, source in enumerate(sources):
