@@ -51,6 +51,8 @@ corrected; PAL and 480p remain to be validated.
   renderer as the default and fallback.
 - [x] Convert Quake BSP faces into persistent GS-ready convex polygons with
   base-texture and local lightmap coordinates.
+- [x] Present the indexed software framebuffer as a PSMT8 GS texture through
+  a shared CLUT, eliminating the EE-side RGBA expansion.
 - [ ] Stream 8-bit Quake textures to GS VRAM through a shared palette CLUT.
 - [ ] Traverse the visible BSP and batch world polygons by texture.
 - [ ] Transform and submit textured triangle fans through VU1/GIF.
@@ -61,10 +63,11 @@ corrected; PAL and 480p remain to be validated.
 - [ ] Compare image correctness and frame timings in PCSX2 and on real PS2
   hardware before making the GS renderer the default.
 
-The first v0.5.0 increment is a hybrid bootstrap: `--renderer gs` validates
-the new BSP polygon representation while the proven software renderer still
-produces the displayed frame. Hardware submission will replace individual
-passes incrementally.
+The current v0.5.0 hybrid keeps software world rendering but presents its
+8-bit framebuffer through a palette-indexed GS texture. This validates PSMT8,
+CLUT, textured-sprite, and VRAM-management paths while reducing framebuffer
+upload traffic. Hardware submission will replace individual world passes
+incrementally.
 
 ## 0.6.0 — Input
 

@@ -324,6 +324,7 @@ def main() -> int:
         "-lfileXio",
         "-lpatches",
         "-ldebug",
+        "-ldraw",
         "-lgraph",
         "-ldma",
         "-lm",

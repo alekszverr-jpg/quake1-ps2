@@ -9,7 +9,29 @@
 #include <kernel.h>
 #include <dma.h>
 #include <graph.h>
+#ifdef PS2_EXPERIMENTAL_GS
+#include <graph_vram.h>
+#include <gs_gp.h>
+#include <gs_psm.h>
+
+/* The project has its own draw.h, so declare these PS2SDK libdraw entry
+ * points explicitly instead of relying on an ambiguous include name. */
+extern qword_t *draw_texture_transfer(qword_t *q, void *src, int width,
+	int height, int psm, int dest, int dest_width);
+extern qword_t *draw_texture_flush(qword_t *q);
+#endif
 #include "ps2_gs.h"
+
+/* Legacy ps2_gs.h aliases EE registers as v0/v1/t0/t1 macros. They collide
+ * with the identically named fields in PS2SDK's texrect_t. */
+#ifdef PS2_EXPERIMENTAL_GS
+#undef v0
+#undef v1
+#undef t0
+#undef t1
+#endif
+
+#define MAX_TRANSFER 16384
  
 /*
 	void ps2_flush_cache(int) - Flushes data cache
@@ -57,6 +79,63 @@ static uint32	frame_width;
 static uint32	frame_psm;
 static unsigned int draw_buffer;
 
+#ifdef PS2_EXPERIMENTAL_GS
+static uint32 indexed_texture[2];
+static uint32 indexed_texture_stride;
+static uint32 indexed_texture_height;
+static uint32 texture_clut;
+static uint32 texture_clut_data[256] __attribute__((aligned(64)));
+static qword_t texture_upload_packet[64] __attribute__((aligned(64)));
+static int indexed_presenter_ready;
+
+static int texture_log2(uint32 value)
+{
+	int result = 0;
+	uint32 size = 1;
+	while (size < value)
+	{
+		size <<= 1;
+		result++;
+	}
+	return result;
+}
+
+static void upload_image(uint32 destination, uint32 destination_width,
+	uint32 psm, uint16 width, uint16 height, void *data, uint32 bytes)
+{
+	qword_t *q = texture_upload_packet;
+	(void)bytes;
+
+	/*
+	 * Let PS2SDK emit the source-chain REF/IMAGE sequence. Besides handling
+	 * PSMT8 correctly, this avoids leaving the GIF waiting for image qwords
+	 * when a transfer has a different packing ratio from the old RGBA path.
+	 */
+	q = draw_texture_transfer(q, data, width, height, psm,
+		destination, destination_width);
+	q = draw_texture_flush(q);
+	ps2_flush_cache(0);
+	dma_channel_send_chain(DMA_CHANNEL_GIF, texture_upload_packet,
+		q - texture_upload_packet, 0, 0);
+	dma_channel_wait(DMA_CHANNEL_GIF, 0);
+}
+
+static void draw_indexed_sprite(uint16 source_x0, uint16 source_y0,
+	uint16 source_x1, uint16 source_y1, uint16 dest_x0, uint16 dest_y0,
+	uint16 dest_x1, uint16 dest_y1)
+{
+	GIF_DATA_AD(gs_dma_buf, uv,
+		GS_SET_UV(source_x0 << 4, source_y0 << 4));
+	GIF_DATA_AD(gs_dma_buf, xyz2,
+		GS_XYZ2(dest_x0 << 4, dest_y0 << 4, 0));
+	GIF_DATA_AD(gs_dma_buf, uv,
+		GS_SET_UV(source_x1 << 4, source_y1 << 4));
+	GIF_DATA_AD(gs_dma_buf, xyz2,
+		GS_XYZ2(dest_x1 << 4, dest_y1 << 4, 0));
+}
+
+#endif
+
 void gs_init(GS_MODE mode)
 {
 	max_x=mode.width-1;		// current resolution max coordinates
@@ -64,12 +143,40 @@ void gs_init(GS_MODE mode)
 	frame_width=mode.width;
 	frame_psm=mode.psm;
 
+#ifdef PS2_EXPERIMENTAL_GS
 	/*
-	 * VRAM addresses are measured in 32-bit words by the PS2SDK graph
-	 * allocator. Frame buffers must begin on a 2048-word GS page.
+	 * Use PS2SDK's format-aware allocator for every experimental surface. In
+	 * particular, PSMT8 uses a different page geometry from PSMCT32; deriving
+	 * its footprint as a linear byte range risks placing the CLUT in a page the
+	 * texture swizzle still addresses.
 	 */
+	graph_vram_clear();
+	frame_buffer[0] = graph_vram_allocate(mode.width, mode.height,
+		GS_PSM_32, GRAPH_ALIGN_PAGE);
+	frame_buffer[1] = graph_vram_allocate(mode.width, mode.height,
+		GS_PSM_32, GRAPH_ALIGN_PAGE);
+	/*
+	 * PSMT8 pages are 128x64 pixels. graph_vram_allocate() rounds the final
+	 * word count but does not round each texture dimension to the GS page
+	 * geometry. With a 224-line texture that under-allocates the surface and
+	 * lets the second upload overwrite the following CLUT allocation.
+	 */
+	indexed_texture_stride = (mode.width + 127) & ~127;
+	indexed_texture_height = (mode.height + 63) & ~63;
+	indexed_texture[0] = graph_vram_allocate(indexed_texture_stride,
+		indexed_texture_height,
+		GS_PSM_8, GRAPH_ALIGN_PAGE);
+	indexed_texture[1] = graph_vram_allocate(indexed_texture_stride,
+		indexed_texture_height,
+		GS_PSM_8, GRAPH_ALIGN_PAGE);
+	texture_clut = graph_vram_allocate(16, 16,
+		GS_PSM_32, GRAPH_ALIGN_BLOCK);
+	indexed_presenter_ready = 0;
+#else
+	/* Frame buffers must begin on a 2048-word GS page. */
 	frame_buffer[0] = 0;
 	frame_buffer[1] = (mode.width * mode.height + 2047) & ~2047;
+#endif
 	draw_buffer = 1;
 
 	dma_channel_initialize(DMA_CHANNEL_GIF, NULL, 0);
@@ -124,7 +231,7 @@ void gs_init(GS_MODE mode)
 
 	BEGIN_GS_PACKET(gs_dma_buf);
 
-	GIF_TAG_AD(gs_dma_buf, 3, 1, 0, 0, 0);
+	GIF_TAG_AD(gs_dma_buf, 5, 1, 0, 0, 0);
 
 	GIF_DATA_AD(gs_dma_buf, frame_1,
 		GS_FRAME(
@@ -147,7 +254,19 @@ void gs_init(GS_MODE mode)
 			0,
 			max_y));
 
+	/* PRIM owns TME/FST and the remaining primitive attributes. Without this
+	 * textured sprites can silently degrade to flat-colour sprites. */
+	GIF_DATA_AD(gs_dma_buf, prmodecont, GS_SET_PRMODECONT(1));
+
+	/* The presenter does not use alpha, destination-alpha or depth tests. */
+	GIF_DATA_AD(gs_dma_buf, test_1,
+		GS_SET_TEST(0, 0, 0, 0, 0, 0, 0, 0));
+
 	SEND_GS_PACKET(gs_dma_buf);
+
+#ifdef PS2_EXPERIMENTAL_GS
+	indexed_presenter_ready = 1;
+#endif
 }
 
 /*
@@ -171,7 +290,6 @@ int gs_detect_mode()
 	return 0;
 }
 
-#define MAX_TRANSFER	16384
 void put_image(uint16 x, uint16 y, uint16 w, uint16 h, uint32 *data)
 {
 	uint32 i;
@@ -230,6 +348,78 @@ void put_image(uint16 x, uint16 y, uint16 w, uint16 h, uint32 *data)
 		0);
 	draw_buffer ^= 1;
 }
+
+#ifdef PS2_EXPERIMENTAL_GS
+void gs_set_texture_palette(const unsigned char *palette)
+{
+	int csm1;
+	int i;
+
+	if (!indexed_presenter_ready)
+		return;
+
+	/* CSM1 swaps index bits 3 and 4 within every 32-entry group. */
+	for (i = 0; i < 256; ++i)
+	{
+		csm1 = (i & ~0x18) | ((i & 0x08) << 1) | ((i & 0x10) >> 1);
+		texture_clut_data[csm1] =
+			((uint32)palette[i * 3] << 0) |
+			((uint32)palette[i * 3 + 1] << 8) |
+			((uint32)palette[i * 3 + 2] << 16) |
+			((uint32)0x80 << 24);
+	}
+
+	upload_image(texture_clut, 64, GS_PSM_32, 16, 16,
+		texture_clut_data, sizeof(texture_clut_data));
+}
+
+void put_image8(uint16 w, uint16 h, unsigned char *data,
+	int hud_top, int hud_source_x)
+{
+	int sprite_count = (w == 640 && hud_top < h) ? 2 : 1;
+	int register_count = 9 + sprite_count * 4;
+
+	upload_image(indexed_texture[draw_buffer], indexed_texture_stride,
+		GS_PSM_8, w, h, data, w * h);
+	BEGIN_GS_PACKET(gs_dma_buf);
+	GIF_TAG_AD(gs_dma_buf, register_count, 1, 0, 0, 0);
+	GIF_DATA_AD(gs_dma_buf, frame_1,
+		GS_FRAME(frame_buffer[draw_buffer] >> 11,
+			frame_width / 64, frame_psm, 0));
+	GIF_DATA_AD(gs_dma_buf, scissor_1,
+		GS_SCISSOR(0, max_x, 0, max_y));
+	GIF_DATA_AD(gs_dma_buf, texflush, GS_SET_TEXFLUSH(0));
+	GIF_DATA_AD(gs_dma_buf, texclut, GS_SET_TEXCLUT(1, 0, 0));
+	GIF_DATA_AD(gs_dma_buf, tex1_1, GS_SET_TEX1(1, 0, 0, 0, 0, 0, 0));
+	GIF_DATA_AD(gs_dma_buf, tex0_1,
+		GS_SET_TEX0(indexed_texture[draw_buffer] >> 6,
+			indexed_texture_stride / 64, GS_PSM_8,
+			texture_log2(w), texture_log2(h), 1, 1,
+			texture_clut >> 6, GS_PSM_32, 0, 0, 1));
+	GIF_DATA_AD(gs_dma_buf, clamp_1,
+		GS_SET_CLAMP(1, 1, 0, w - 1, 0, h - 1));
+	GIF_DATA_AD(gs_dma_buf, prim,
+		GS_PRIM(PRIM_SPRITE, 0, 1, 0, 0, 0, 1, 0, 0));
+	GIF_DATA_AD(gs_dma_buf, rgbaq, GS_RGBAQ(128, 128, 128, 128, 0));
+
+	if (sprite_count == 2)
+	{
+		draw_indexed_sprite(0, 0, w, hud_top, 0, 0, w, hud_top);
+		draw_indexed_sprite(hud_source_x, hud_top,
+			hud_source_x + 320, h, 0, hud_top, w, h);
+	}
+	else
+	{
+		draw_indexed_sprite(0, 0, w, h, 0, 0, w, h);
+	}
+	SEND_GS_PACKET(gs_dma_buf);
+
+	graph_wait_vsync();
+	GS_SET_DISPFB2(frame_buffer[draw_buffer] >> 11,
+		frame_width / 64, frame_psm, 0, 0);
+	draw_buffer ^= 1;
+}
+#endif
 
 void fill_rect(uint16 x0, uint16 y0, uint16 x1, uint16 y1)
 {

@@ -69,7 +69,9 @@ static long buffersize;
 
 unsigned short	d_8to16table[256];
 
+#ifndef PS2_EXPERIMENTAL_GS
 static uint32 tmp[BASEWIDTH*BASEHEIGHT] __attribute__((aligned(64)));
+#endif
 
 /*
  * The software renderer produces 8-bit palette indices.  Keep the palette in
@@ -195,6 +197,9 @@ void VID_SetPalette (unsigned char *palette)
 			((uint32)palette[i*3+2]     << 16) |
 			((uint32)255                << 24);
 	}
+#ifdef PS2_EXPERIMENTAL_GS
+	gs_set_texture_palette(palette);
+#endif
 }
 
 void	VID_ShiftPalette (unsigned char *palette)
@@ -215,7 +220,7 @@ void	VID_Init (unsigned char *palette)
 
 	verbose=COM_CheckParm("-verbose");
 	
-	vid_buffer = malloc(vid.width*vid.height);
+	vid_buffer = memalign(64, vid.width*vid.height);
 	if (vid_buffer == NULL)
 		Sys_Error ("Unable to allocate video buffer");
 	
@@ -246,6 +251,7 @@ void	VID_Init (unsigned char *palette)
 	#endif
 	gs_init(mode);
 	fill_rect(0, 0, BASEWIDTH, BASEHEIGHT);
+	VID_SetPalette(palette);
 }
 
 void	VID_Shutdown (void)
@@ -286,6 +292,13 @@ void	VID_Update (vrect_t *rects)
 		? 0
 		: (vid.width - 320) / 2;
 
+	#ifdef PS2_EXPERIMENTAL_GS
+	#ifdef PS2_DIAGNOSTIC_METRICS
+	convert_end = Sys_FloatTime();
+	upload_start = convert_end;
+	#endif
+	put_image8(vid.width, vid.height, vid.buffer, hud_top, hud_source_x);
+	#else
 	for (y = 0; y < vid.height; y++)
 	{
 		for (x = 0; x < vid.width; x++)
@@ -305,6 +318,7 @@ void	VID_Update (vrect_t *rects)
 	upload_start = convert_end;
 	#endif
 	put_image(0, 0, vid.width, vid.height, (uint32*)tmp);
+	#endif
 	#ifdef PS2_DIAGNOSTIC_METRICS
 	frame_end = Sys_FloatTime();
 	if (metrics_previous_frame_end > 0.0f)

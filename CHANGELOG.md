@@ -16,6 +16,22 @@ and the project follows [Semantic Versioning](https://semver.org/).
   local lightmap coordinates, and triangle-fan counts.
 - Added BSP mesh statistics for validating the new representation before
   hardware triangle submission is enabled.
+- Added an experimental PSMT8 framebuffer presenter with two indexed GS
+  textures and a shared 256-color CLUT.
+
+### Changed
+
+- The experimental GS profile uploads the native 8-bit software framebuffer
+  directly and performs palette expansion in the GS instead of converting the
+  complete frame to 32-bit RGBA on the EE.
+- Preserve the validated 640-pixel HUD correction when the indexed frame is
+  presented as one or two textured GS sprites.
+
+### Performance
+
+- Reduced framebuffer DMA traffic in the experimental profile from four
+  bytes per pixel to one byte per pixel and removed its full-frame EE palette
+  conversion loop.
 
 ## [0.4.3] - 2026-08-09
 

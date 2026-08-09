@@ -76,15 +76,17 @@ perspective-correction block by default; `--span-block 8` retains the original
 more conservative sampling interval for comparison. Both 640x224 and 320x224
 NTSC profiles have been validated in PCSX2 and on real hardware.
 
-The opt-in v0.5.0 profile additionally builds GLQuake-style BSP polygons for
-the experimental hardware renderer while retaining software presentation:
+The opt-in v0.5.0 profile additionally builds GLQuake-style BSP polygons and
+presents the software-rendered 8-bit framebuffer as a palette-indexed GS
+texture:
 
 ```sh
 python tools/build.py --video ntsc --renderer gs --clean
 ```
 
-This bootstrap profile is intended for development validation and does not
-yet provide hardware-rendered gameplay.
+This hybrid profile validates GS texture upload, CLUT, sprite, and VRAM paths
+and avoids EE-side RGBA framebuffer conversion. World geometry is still
+software-rendered; direct GS world submission will replace it incrementally.
 
 On systems with GNU Make, `make toolchain` and `make VIDEO=ntsc` provide short
 aliases for the same Python commands.
