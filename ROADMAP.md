@@ -53,7 +53,8 @@ corrected; PAL and 480p remain to be validated.
   base-texture and local lightmap coordinates.
 - [x] Present the indexed software framebuffer as a PSMT8 GS texture through
   a shared CLUT, eliminating the EE-side RGBA expansion.
-- [ ] Stream 8-bit Quake textures to GS VRAM through a shared palette CLUT.
+- [x] Stream visible 8-bit Quake textures into a bounded PSMT8 LRU cache
+  through the shared palette CLUT.
 - [ ] Traverse the visible BSP and batch world polygons by texture.
 - [ ] Transform and submit textured triangle fans through VU1/GIF.
 - [ ] Add a GS depth buffer and hardware depth testing.

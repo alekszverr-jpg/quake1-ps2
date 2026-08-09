@@ -26,6 +26,7 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 
 #ifdef PS2_EXPERIMENTAL_GS
 #include "ps2_gs_mesh.h"
+#include "ps2_gs_texture.h"
 #endif
 #include "r_local.h"
 
@@ -1158,6 +1159,7 @@ void Mod_LoadBrushModel (model_t *mod, void *buffer)
 
 #ifdef PS2_EXPERIMENTAL_GS
 	PS2_GS_ResetMeshStats();
+	PS2_GS_TextureCacheReset();
 #endif
 	
 	header = (dheader_t *)buffer;

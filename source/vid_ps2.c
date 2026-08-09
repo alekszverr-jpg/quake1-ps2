@@ -29,6 +29,9 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 #include "d_local.h"
 
 #include "ps2_gs.h"
+#ifdef PS2_EXPERIMENTAL_GS
+#include "ps2_gs_texture.h"
+#endif
 
 viddef_t	vid;				// global video state
 
@@ -123,6 +126,9 @@ static void VID_DrawMetrics(void)
 	char line[48];
 	float fps;
 	float render_ms;
+	#ifdef PS2_EXPERIMENTAL_GS
+	const ps2_gs_texture_stats_t *texture_stats;
+	#endif
 
 	fps = metrics_frame_ms > 0.0f ? 1000.0f / metrics_frame_ms : 0.0f;
 	render_ms = metrics_world_ms + metrics_bmodel_ms + metrics_scan_ms +
@@ -148,8 +154,15 @@ static void VID_DrawMetrics(void)
 		metrics_surface_cache_ms, metrics_surface_color_ms,
 		metrics_surface_z_ms);
 	Draw_String(4, 41, line);
+	#ifdef PS2_EXPERIMENTAL_GS
+	texture_stats = PS2_GS_GetTextureStats();
+	snprintf(line, sizeof(line), "CONV %4.1f GS %4.1f TX %i/%i",
+		metrics_convert_ms, metrics_gs_ms, texture_stats->uploads,
+		texture_stats->touches);
+	#else
 	snprintf(line, sizeof(line), "CONV %4.1f GS %4.1f",
 		metrics_convert_ms, metrics_gs_ms);
+	#endif
 	Draw_String(4, 49, line);
 }
 #endif

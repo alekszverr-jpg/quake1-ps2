@@ -18,6 +18,9 @@ and the project follows [Semantic Versioning](https://semver.org/).
   hardware triangle submission is enabled.
 - Added an experimental PSMT8 framebuffer presenter with two indexed GS
   textures and a shared 256-color CLUT.
+- Added a bounded 24-slot PSMT8 LRU cache that streams visible Quake world
+  textures to GS VRAM in preparation for direct polygon submission.
+- Added per-frame texture upload/touch counters to the diagnostic overlay.
 
 ### Changed
 

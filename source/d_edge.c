@@ -21,6 +21,10 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 
 #include "quakedef.h"
 #include "d_local.h"
+#ifdef PS2_EXPERIMENTAL_GS
+#include "ps2_gs_texture.h"
+extern texture_t *R_TextureAnimation(texture_t *base);
+#endif
 
 static int	miplevel;
 
@@ -198,6 +202,10 @@ void D_DrawSurfaces (void)
 	TransformVector (modelorg, transformed_modelorg);
 	VectorCopy (transformed_modelorg, world_transformed_modelorg);
 
+#ifdef PS2_EXPERIMENTAL_GS
+	PS2_GS_TextureCacheBeginFrame();
+#endif
+
 // TODO: could preset a lot of this at mode set time
 	if (r_drawflat.value)
 	{
@@ -298,6 +306,9 @@ void D_DrawSurfaces (void)
 			}
 			else
 			{
+				#ifdef PS2_EXPERIMENTAL_GS
+				texture_t *gs_texture;
+				#endif
 				if (s->insubmodel)
 				{
 				// FIXME: we don't want to do all this for every polygon!
@@ -312,6 +323,12 @@ void D_DrawSurfaces (void)
 				}
 
 				pface = s->data;
+				#ifdef PS2_EXPERIMENTAL_GS
+				gs_texture = R_TextureAnimation(pface->texinfo->texture);
+				PS2_GS_TextureCacheTouch(gs_texture, gs_texture->width,
+					gs_texture->height,
+					(byte *)gs_texture + gs_texture->offsets[0]);
+				#endif
 				miplevel = D_MipLevelForScale (s->nearzi * scale_for_mip
 				* pface->texinfo->mipadjust);
 

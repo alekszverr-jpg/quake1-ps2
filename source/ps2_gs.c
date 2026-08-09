@@ -6,6 +6,7 @@
 	Copyright (c) Nicolas Plourde - july 2004
 */
 
+#include <string.h>
 #include <kernel.h>
 #include <dma.h>
 #include <graph.h>
@@ -21,6 +22,9 @@ extern qword_t *draw_texture_transfer(qword_t *q, void *src, int width,
 extern qword_t *draw_texture_flush(qword_t *q);
 #endif
 #include "ps2_gs.h"
+#ifdef PS2_EXPERIMENTAL_GS
+#include "ps2_gs_texture.h"
+#endif
 
 /* Legacy ps2_gs.h aliases EE registers as v0/v1/t0/t1 macros. They collide
  * with the identically named fields in PS2SDK's texrect_t. */
@@ -88,6 +92,22 @@ static uint32 texture_clut_data[256] __attribute__((aligned(64)));
 static qword_t texture_upload_packet[64] __attribute__((aligned(64)));
 static int indexed_presenter_ready;
 
+#define GS_TEXTURE_CACHE_SLOTS 24
+#define GS_TEXTURE_SLOT_WIDTH 256
+#define GS_TEXTURE_SLOT_HEIGHT 256
+
+typedef struct gs_texture_slot_s
+{
+	const void *key;
+	uint32 address;
+	uint32 last_used;
+} gs_texture_slot_t;
+
+static gs_texture_slot_t texture_cache[GS_TEXTURE_CACHE_SLOTS];
+static ps2_gs_texture_stats_t texture_stats;
+static uint32 texture_use_serial;
+static int texture_cache_ready;
+
 static int texture_log2(uint32 value)
 {
 	int result = 0;
@@ -134,10 +154,92 @@ static void draw_indexed_sprite(uint16 source_x0, uint16 source_y0,
 		GS_XYZ2(dest_x1 << 4, dest_y1 << 4, 0));
 }
 
+void PS2_GS_TextureCacheReset(void)
+{
+	int i;
+
+	for (i = 0; i < GS_TEXTURE_CACHE_SLOTS; ++i)
+	{
+		texture_cache[i].key = NULL;
+		texture_cache[i].last_used = 0;
+	}
+	memset(&texture_stats, 0, sizeof(texture_stats));
+	texture_use_serial = 0;
+}
+
+void PS2_GS_TextureCacheBeginFrame(void)
+{
+	memset(&texture_stats, 0, sizeof(texture_stats));
+}
+
+const ps2_gs_texture_stats_t *PS2_GS_GetTextureStats(void)
+{
+	return &texture_stats;
+}
+
+int PS2_GS_TextureCacheTouch(const void *key, int width, int height,
+	const unsigned char *pixels)
+{
+	int candidate = -1;
+	int i;
+
+	texture_stats.touches++;
+	if (!texture_cache_ready || !key || !pixels || width <= 0 || height <= 0 ||
+		width > GS_TEXTURE_SLOT_WIDTH || height > GS_TEXTURE_SLOT_HEIGHT)
+	{
+		texture_stats.rejected++;
+		return -1;
+	}
+
+	texture_use_serial++;
+	if (!texture_use_serial)
+	{
+		/* Preserve LRU ordering across the practically unreachable wrap. */
+		for (i = 0; i < GS_TEXTURE_CACHE_SLOTS; ++i)
+			texture_cache[i].last_used = 0;
+		texture_use_serial = 1;
+	}
+
+	for (i = 0; i < GS_TEXTURE_CACHE_SLOTS; ++i)
+	{
+		if (texture_cache[i].key == key)
+		{
+			texture_cache[i].last_used = texture_use_serial;
+			texture_stats.hits++;
+			return i;
+		}
+		if (!texture_cache[i].key && candidate < 0)
+			candidate = i;
+	}
+
+	if (candidate < 0)
+	{
+		candidate = 0;
+		for (i = 1; i < GS_TEXTURE_CACHE_SLOTS; ++i)
+		{
+			if (texture_cache[i].last_used <
+				texture_cache[candidate].last_used)
+				candidate = i;
+		}
+	}
+	if (texture_cache[candidate].key)
+		texture_stats.evictions++;
+
+	upload_image(texture_cache[candidate].address, GS_TEXTURE_SLOT_WIDTH,
+		GS_PSM_8, width, height, (void *)pixels, width * height);
+	texture_cache[candidate].key = key;
+	texture_cache[candidate].last_used = texture_use_serial;
+	texture_stats.uploads++;
+	return candidate;
+}
+
 #endif
 
 void gs_init(GS_MODE mode)
 {
+	#ifdef PS2_EXPERIMENTAL_GS
+	int i;
+	#endif
 	max_x=mode.width-1;		// current resolution max coordinates
 	max_y=mode.height-1;
 	frame_width=mode.width;
@@ -171,6 +273,19 @@ void gs_init(GS_MODE mode)
 		GS_PSM_8, GRAPH_ALIGN_PAGE);
 	texture_clut = graph_vram_allocate(16, 16,
 		GS_PSM_32, GRAPH_ALIGN_BLOCK);
+	texture_cache_ready = 1;
+	for (i = 0; i < GS_TEXTURE_CACHE_SLOTS; ++i)
+	{
+		int address = graph_vram_allocate(GS_TEXTURE_SLOT_WIDTH,
+			GS_TEXTURE_SLOT_HEIGHT, GS_PSM_8, GRAPH_ALIGN_PAGE);
+		if (address < 0)
+		{
+			texture_cache_ready = 0;
+			break;
+		}
+		texture_cache[i].address = address;
+	}
+	PS2_GS_TextureCacheReset();
 	indexed_presenter_ready = 0;
 #else
 	/* Frame buffers must begin on a 2048-word GS page. */
