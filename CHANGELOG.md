@@ -23,6 +23,12 @@ and the project follows [Semantic Versioning](https://semver.org/).
 - Added per-frame texture upload/touch counters to the diagnostic overlay.
 - Added optional cached-texture and projected-world-polygon GS probes for
   validating texture uploads and direct BSP triangle submission independently.
+- Added an optional 48-surface GS world batch, grouped by base texture with
+  texture residency revalidated immediately before each group is submitted.
+- Added a shared 16-bit GS depth buffer, per-frame depth clear, and `GREATER`
+  depth testing for direct world geometry.
+- Added a `WB` counter to the metrics overlay for the number of selected
+  direct-world surfaces in each frame.
 
 ### Changed
 
@@ -34,6 +40,8 @@ and the project follows [Semantic Versioning](https://semver.org/).
 - Use perspective-correct `STQ` coordinates and explicit triangles in the
   projected world probe, and reject surfaces whose polygon is mostly hidden
   according to the software renderer's visible spans.
+- Preserve the single-surface projected probe as a control profile while the
+  new `--gs-world-batch` profile exercises bounded multi-surface submission.
 
 ### Performance
 
@@ -47,6 +55,15 @@ and the project follows [Semantic Versioning](https://semver.org/).
 - Confirmed a projected BSP surface can be submitted directly through GS with
   correct geometry and perspective texturing; hidden-polygon overlay artifacts
   were eliminated by matching probe selection to visible software spans.
+- Confirmed the bounded batch selects from zero to nineteen surfaces across
+  three repeatable scenes without unbounded geometry or texture artifacts.
+
+### Known issues
+
+- The experimental world batch is drawn after the complete software frame, so
+  direct world geometry can cover the software-rendered view model.
+- Direct world surfaces currently use unlit base textures; static and dynamic
+  lightmap blending has not been ported to the GS path yet.
 
 ## [0.4.3] - 2026-08-09
 

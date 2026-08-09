@@ -161,6 +161,11 @@ def parse_args() -> argparse.Namespace:
         help="draw one projected BSP polygon directly through GS",
     )
     parser.add_argument(
+        "--gs-world-batch",
+        action="store_true",
+        help="draw a bounded batch of visible BSP polygons through GS with depth testing",
+    )
+    parser.add_argument(
         "--jobs",
         type=int,
         default=max(1, os.cpu_count() or 1),
@@ -235,6 +240,8 @@ def main() -> int:
         build_profile = f"{build_profile}-texture-probe"
     if args.gs_world_probe:
         build_profile = f"{build_profile}-world-probe"
+    if args.gs_world_batch:
+        build_profile = f"{build_profile}-world-batch"
     if args.span_block != 16:
         build_profile = f"{build_profile}-span{args.span_block}"
     build_dir = ROOT / "build" / build_profile
@@ -302,6 +309,12 @@ def main() -> int:
         if args.renderer != "gs":
             raise ValueError("--gs-world-probe requires --renderer gs")
         common_flags.append("-DPS2_GS_WORLD_PROBE")
+    if args.gs_world_batch:
+        if args.renderer != "gs":
+            raise ValueError("--gs-world-batch requires --renderer gs")
+        if args.gs_world_probe:
+            raise ValueError("--gs-world-batch cannot be combined with --gs-world-probe")
+        common_flags.append("-DPS2_GS_WORLD_BATCH")
 
     compile_jobs: list[tuple[Path, Path]] = []
     for index, source in enumerate(sources):

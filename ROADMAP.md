@@ -55,20 +55,23 @@ corrected; PAL and 480p remain to be validated.
   a shared CLUT, eliminating the EE-side RGBA expansion.
 - [x] Stream visible 8-bit Quake textures into a bounded PSMT8 LRU cache
   through the shared palette CLUT.
-- [ ] Traverse the visible BSP and batch world polygons by texture.
+- [x] Traverse the software-visible BSP surface set and submit a bounded
+  world batch grouped by resident base texture.
 - [ ] Transform and submit textured triangle fans through VU1/GIF.
-- [ ] Add a GS depth buffer and hardware depth testing.
+- [x] Add a shared 16-bit GS depth buffer with a per-frame clear and hardware
+  depth testing for the experimental world batch.
 - [ ] Upload and blend static and dynamic lightmaps.
 - [ ] Port sky, turbulent water, alias models, sprites, particles, and the
   view model, retaining the software path until feature parity is reached.
 - [ ] Compare image correctness and frame timings in PCSX2 and on real PS2
   hardware before making the GS renderer the default.
 
-The current v0.5.0 hybrid keeps software world rendering but presents its
-8-bit framebuffer through a palette-indexed GS texture. This validates PSMT8,
-CLUT, textured-sprite, and VRAM-management paths while reducing framebuffer
-upload traffic. Hardware submission will replace individual world passes
-incrementally.
+The current v0.5.0 hybrid keeps software rendering as its correctness base,
+presents the 8-bit framebuffer through a palette-indexed GS texture, and can
+then draw a bounded set of visible BSP surfaces directly through GIF using
+resident PSMT8 textures and hardware depth testing. VU1 transformation,
+lightmaps, and separation of the world and view-model passes remain before
+the direct renderer can replace the corresponding software passes.
 
 ## 0.6.0 — Input
 

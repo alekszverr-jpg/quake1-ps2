@@ -123,7 +123,7 @@ static void VID_SmoothMetric(float *average, float sample)
 
 static void VID_DrawMetrics(void)
 {
-	char line[48];
+	char line[64];
 	float fps;
 	float render_ms;
 	#ifdef PS2_EXPERIMENTAL_GS
@@ -156,9 +156,9 @@ static void VID_DrawMetrics(void)
 	Draw_String(4, 41, line);
 	#ifdef PS2_EXPERIMENTAL_GS
 	texture_stats = PS2_GS_GetTextureStats();
-	snprintf(line, sizeof(line), "CONV %4.1f GS %4.1f TX %i/%i",
+	snprintf(line, sizeof(line), "CONV %4.1f GS %4.1f TX %i/%i WB %i",
 		metrics_convert_ms, metrics_gs_ms, texture_stats->uploads,
-		texture_stats->touches);
+		texture_stats->touches, texture_stats->world_queued);
 	#else
 	snprintf(line, sizeof(line), "CONV %4.1f GS %4.1f",
 		metrics_convert_ms, metrics_gs_ms);

@@ -30,7 +30,7 @@ extern texture_t *R_TextureAnimation(texture_t *base);
 
 static int	miplevel;
 
-#ifdef PS2_GS_WORLD_PROBE
+#if defined(PS2_GS_WORLD_PROBE) || defined(PS2_GS_WORLD_BATCH)
 static void PS2_GS_ConsiderWorldSurface(surf_t *draw_surface,
 	msurface_t *surface, texture_t *texture, int texture_slot)
 {
@@ -112,8 +112,14 @@ static void PS2_GS_ConsiderWorldSurface(surf_t *draw_surface,
 	if (visible_area < area * 0.70f)
 		return;
 
+	#ifdef PS2_GS_WORLD_BATCH
+	PS2_GS_WorldBatchAdd(texture_slot, texture, texture->width,
+		texture->height, (byte *)texture + texture->offsets[0],
+		vertices, poly->numverts);
+	#else
 	PS2_GS_WorldProbeConsider(texture_slot, texture, texture->width,
 		texture->height, vertices, poly->numverts, visible_area);
+	#endif
 }
 #endif
 
@@ -419,7 +425,7 @@ void D_DrawSurfaces (void)
 					gs_texture->width,
 					gs_texture->height,
 					(byte *)gs_texture + gs_texture->offsets[0]);
-				#ifdef PS2_GS_WORLD_PROBE
+				#if defined(PS2_GS_WORLD_PROBE) || defined(PS2_GS_WORLD_BATCH)
 				if (!s->insubmodel)
 					PS2_GS_ConsiderWorldSurface(s, pface, gs_texture,
 						gs_texture_slot);

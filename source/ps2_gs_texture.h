@@ -15,9 +15,13 @@ typedef struct ps2_gs_texture_stats_s
 	int uploads;
 	int evictions;
 	int rejected;
+	int world_queued;
+	int world_drawn;
+	int world_triangles;
 } ps2_gs_texture_stats_t;
 
 #define PS2_GS_WORLD_PROBE_MAX_VERTS 16
+#define PS2_GS_WORLD_BATCH_MAX_SURFACES 48
 
 typedef struct ps2_gs_screen_vertex_s
 {
@@ -37,5 +41,9 @@ void PS2_GS_WorldProbeConsider(int texture_slot, const void *texture_key,
 	int texture_width, int texture_height,
 	const ps2_gs_screen_vertex_t *vertices, int vertex_count,
 	float screen_area);
+void PS2_GS_WorldBatchAdd(int texture_slot, const void *texture_key,
+	int texture_width, int texture_height,
+	const unsigned char *texture_pixels,
+	const ps2_gs_screen_vertex_t *vertices, int vertex_count);
 
 #endif

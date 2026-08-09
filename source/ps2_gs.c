@@ -88,9 +88,13 @@ static uint32 indexed_texture[2];
 static uint32 indexed_texture_stride;
 static uint32 indexed_texture_height;
 static uint32 texture_clut;
+static uint32 depth_buffer;
 static uint32 texture_clut_data[256] __attribute__((aligned(64)));
 static qword_t texture_upload_packet[64] __attribute__((aligned(64)));
 static int indexed_presenter_ready;
+#ifdef PS2_GS_WORLD_BATCH
+static int depth_buffer_ready;
+#endif
 
 #define GS_TEXTURE_CACHE_SLOTS 24
 #define GS_TEXTURE_SLOT_WIDTH 256
@@ -112,7 +116,7 @@ static int texture_cache_ready;
 #ifdef PS2_GS_TEXTURE_PROBE
 static int texture_probe_slot;
 #endif
-#ifdef PS2_GS_WORLD_PROBE
+#if defined(PS2_GS_WORLD_PROBE) || defined(PS2_GS_WORLD_BATCH)
 static uint32 float_bits(float value)
 {
 	union
@@ -133,7 +137,9 @@ static uint64 pack_rgbaq(float q)
 {
 	return GS_RGBAQ(128, 128, 128, 128, float_bits(q));
 }
+#endif
 
+#ifdef PS2_GS_WORLD_PROBE
 typedef struct gs_world_probe_s
 {
 	int slot;
@@ -146,6 +152,33 @@ typedef struct gs_world_probe_s
 } gs_world_probe_t;
 
 static gs_world_probe_t world_probe;
+#endif
+
+#ifdef PS2_GS_WORLD_BATCH
+typedef struct gs_world_batch_surface_s
+{
+	int slot;
+	const void *key;
+	int texture_width;
+	int texture_height;
+	const unsigned char *texture_pixels;
+	int vertex_count;
+	ps2_gs_screen_vertex_t vertices[PS2_GS_WORLD_PROBE_MAX_VERTS];
+} gs_world_batch_surface_t;
+
+static gs_world_batch_surface_t
+	world_batch[PS2_GS_WORLD_BATCH_MAX_SURFACES];
+static int world_batch_count;
+
+static uint32 world_depth(float inverse_z)
+{
+	float scaled = inverse_z * 524280.0f;
+	if (scaled < 1.0f)
+		return 1;
+	if (scaled > 65535.0f)
+		return 65535;
+	return (uint32)scaled;
+}
 #endif
 
 static int texture_log2(uint32 value)
@@ -224,6 +257,161 @@ static void draw_texture_probe(void)
 	draw_indexed_sprite(0, 0, slot->width, slot->height,
 		x0, 0, max_x + 1, size);
 	SEND_GS_PACKET(gs_dma_buf);
+}
+#endif
+
+#ifdef PS2_GS_WORLD_BATCH
+static void clear_world_depth(void)
+{
+	BEGIN_GS_PACKET(gs_dma_buf);
+	GIF_TAG_AD(gs_dma_buf, 9, 1, 0, 0, 0);
+	/* Mask every framebuffer bit: this sprite clears only shared Z memory. */
+	GIF_DATA_AD(gs_dma_buf, frame_1,
+		GS_FRAME(frame_buffer[draw_buffer] >> 11,
+			frame_width / 64, frame_psm, 0xFFFFFFFF));
+	GIF_DATA_AD(gs_dma_buf, zbuf_1,
+		GS_SET_ZBUF(depth_buffer >> 11, GS_PSMZ_16, 0));
+	GIF_DATA_AD(gs_dma_buf, test_1,
+		GS_SET_TEST(0, 0, 0, 0, 0, 0, 1, 1));
+	GIF_DATA_AD(gs_dma_buf, prim,
+		GS_PRIM(PRIM_SPRITE, 0, 0, 0, 0, 0, 0, 0, 0));
+	GIF_DATA_AD(gs_dma_buf, rgbaq, GS_RGBAQ(0, 0, 0, 0, 0));
+	GIF_DATA_AD(gs_dma_buf, xyz2, GS_XYZ2(0, 0, 0));
+	GIF_DATA_AD(gs_dma_buf, xyz2,
+		GS_XYZ2((max_x + 1) << 4, (max_y + 1) << 4, 0));
+	GIF_DATA_AD(gs_dma_buf, frame_1,
+		GS_FRAME(frame_buffer[draw_buffer] >> 11,
+			frame_width / 64, frame_psm, 0));
+	GIF_DATA_AD(gs_dma_buf, test_1,
+		GS_SET_TEST(0, 0, 0, 0, 0, 0, 1, 3));
+	SEND_GS_PACKET(gs_dma_buf);
+}
+
+static void draw_world_batch_surface(const gs_world_batch_surface_t *surface)
+{
+	int i;
+	int triangle_vertex_count = (surface->vertex_count - 2) * 3;
+
+	BEGIN_GS_PACKET(gs_dma_buf);
+	GIF_TAG_AD(gs_dma_buf, triangle_vertex_count * 3, 1, 0, 0, 0);
+	for (i = 1; i < surface->vertex_count - 1; ++i)
+	{
+		int indices[3] = {0, i, i + 1};
+		int corner;
+		for (corner = 0; corner < 3; ++corner)
+		{
+			const ps2_gs_screen_vertex_t *vertex =
+				&surface->vertices[indices[corner]];
+			GIF_DATA_AD(gs_dma_buf, st, pack_st(vertex->s, vertex->t));
+			GIF_DATA_AD(gs_dma_buf, rgbaq, pack_rgbaq(vertex->q));
+			GIF_DATA_AD(gs_dma_buf, xyz2,
+				GS_XYZ2(vertex->x, vertex->y,
+					world_depth(vertex->q)));
+		}
+	}
+	SEND_GS_PACKET(gs_dma_buf);
+	texture_stats.world_drawn++;
+	texture_stats.world_triangles += surface->vertex_count - 2;
+}
+
+static void draw_world_batch(void)
+{
+	int group_index;
+
+	if (!depth_buffer_ready || world_batch_count <= 0)
+		return;
+
+	clear_world_depth();
+	for (group_index = 0; group_index < world_batch_count; ++group_index)
+	{
+		gs_world_batch_surface_t *group = &world_batch[group_index];
+		gs_texture_slot_t *slot;
+		int slot_index;
+		int previous;
+		int surface_index;
+
+		/* Each texture key is one batch, independent of earlier LRU evictions. */
+		for (previous = 0; previous < group_index; ++previous)
+			if (world_batch[previous].key == group->key)
+				break;
+		if (previous != group_index)
+			continue;
+
+		slot_index = PS2_GS_TextureCacheTouch(group->key,
+			group->texture_width, group->texture_height,
+			group->texture_pixels);
+		if (slot_index < 0)
+			continue;
+		slot = &texture_cache[slot_index];
+
+		BEGIN_GS_PACKET(gs_dma_buf);
+		GIF_TAG_AD(gs_dma_buf, 6, 1, 0, 0, 0);
+		GIF_DATA_AD(gs_dma_buf, texflush, GS_SET_TEXFLUSH(0));
+		GIF_DATA_AD(gs_dma_buf, texclut, GS_SET_TEXCLUT(1, 0, 0));
+		GIF_DATA_AD(gs_dma_buf, tex1_1,
+			GS_SET_TEX1(1, 0, 0, 0, 0, 0, 0));
+		GIF_DATA_AD(gs_dma_buf, tex0_1,
+			GS_SET_TEX0(slot->address >> 6,
+				GS_TEXTURE_SLOT_WIDTH / 64, GS_PSM_8,
+				texture_log2(group->texture_width),
+				texture_log2(group->texture_height), 1, 1,
+				texture_clut >> 6, GS_PSM_32, 0, 0, 1));
+		GIF_DATA_AD(gs_dma_buf, clamp_1,
+			GS_SET_CLAMP(0, 0, 0, 0, 0, 0));
+		GIF_DATA_AD(gs_dma_buf, prim,
+			GS_PRIM(PRIM_TRI, 0, 1, 0, 0, 0, 0, 0, 0));
+		SEND_GS_PACKET(gs_dma_buf);
+
+		for (surface_index = group_index; surface_index < world_batch_count;
+			++surface_index)
+		{
+			gs_world_batch_surface_t *surface = &world_batch[surface_index];
+			if (surface->key != group->key)
+				continue;
+			draw_world_batch_surface(surface);
+		}
+	}
+
+	BEGIN_GS_PACKET(gs_dma_buf);
+	GIF_TAG_AD(gs_dma_buf, 2, 1, 0, 0, 0);
+	GIF_DATA_AD(gs_dma_buf, test_1,
+		GS_SET_TEST(0, 0, 0, 0, 0, 0, 0, 0));
+	GIF_DATA_AD(gs_dma_buf, zbuf_1,
+		GS_SET_ZBUF(depth_buffer >> 11, GS_PSMZ_16, 1));
+	SEND_GS_PACKET(gs_dma_buf);
+}
+
+void PS2_GS_WorldBatchAdd(int texture_slot, const void *texture_key,
+	int texture_width, int texture_height,
+	const unsigned char *texture_pixels,
+	const ps2_gs_screen_vertex_t *vertices, int vertex_count)
+{
+	gs_world_batch_surface_t *surface;
+	if (world_batch_count >= PS2_GS_WORLD_BATCH_MAX_SURFACES ||
+		texture_slot < 0 || !texture_key || !texture_pixels || !vertices ||
+		vertex_count < 3 ||
+		vertex_count > PS2_GS_WORLD_PROBE_MAX_VERTS)
+		return;
+	surface = &world_batch[world_batch_count++];
+	texture_stats.world_queued++;
+	surface->slot = texture_slot;
+	surface->key = texture_key;
+	surface->texture_width = texture_width;
+	surface->texture_height = texture_height;
+	surface->texture_pixels = texture_pixels;
+	surface->vertex_count = vertex_count;
+	memcpy(surface->vertices, vertices,
+		vertex_count * sizeof(surface->vertices[0]));
+}
+#else
+void PS2_GS_WorldBatchAdd(int texture_slot, const void *texture_key,
+	int texture_width, int texture_height,
+	const unsigned char *texture_pixels,
+	const ps2_gs_screen_vertex_t *vertices, int vertex_count)
+{
+	(void)texture_slot; (void)texture_key; (void)texture_width;
+	(void)texture_height; (void)texture_pixels; (void)vertices;
+	(void)vertex_count;
 }
 #endif
 
@@ -335,6 +523,9 @@ void PS2_GS_TextureCacheBeginFrame(void)
 #ifdef PS2_GS_TEXTURE_PROBE
 	texture_probe_slot = -1;
 #endif
+#ifdef PS2_GS_WORLD_BATCH
+	world_batch_count = 0;
+#endif
 #ifdef PS2_GS_WORLD_PROBE
 	memset(&world_probe, 0, sizeof(world_probe));
 	world_probe.slot = -1;
@@ -437,6 +628,14 @@ void gs_init(GS_MODE mode)
 		GS_PSM_32, GRAPH_ALIGN_PAGE);
 	frame_buffer[1] = graph_vram_allocate(mode.width, mode.height,
 		GS_PSM_32, GRAPH_ALIGN_PAGE);
+	#ifdef PS2_GS_WORLD_BATCH
+	{
+		int address = graph_vram_allocate(mode.width, mode.height,
+			GS_PSMZ_16, GRAPH_ALIGN_PAGE);
+		depth_buffer_ready = address >= 0;
+		depth_buffer = depth_buffer_ready ? (uint32)address : 0;
+	}
+	#endif
 	/*
 	 * PSMT8 pages are 128x64 pixels. graph_vram_allocate() rounds the final
 	 * word count but does not round each texture dimension to the GS page
@@ -714,6 +913,9 @@ void put_image8(uint16 w, uint16 h, unsigned char *data,
 #endif
 #ifdef PS2_GS_WORLD_PROBE
 	draw_world_probe();
+#endif
+#ifdef PS2_GS_WORLD_BATCH
+	draw_world_batch();
 #endif
 
 	graph_wait_vsync();
