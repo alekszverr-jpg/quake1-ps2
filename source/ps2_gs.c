@@ -102,7 +102,7 @@ static uint16 viewmodel_overlay_x;
 static uint16 viewmodel_overlay_y;
 static uint16 viewmodel_overlay_width;
 static uint16 viewmodel_overlay_height;
-#ifdef PS2_GS_LIGHTMAP_PROBE
+#if defined(PS2_GS_LIGHTMAP_PROBE) || defined(PS2_GS_LIGHTMAP_BATCH)
 static uint32 lightmap_probe_texture;
 static int lightmap_probe_texture_ready;
 static uint32 lightmap_probe_rgba[32 * 32] __attribute__((aligned(64)));
@@ -334,7 +334,7 @@ static void draw_world_batch_surface(const gs_world_batch_surface_t *surface)
 	texture_stats.world_triangles += surface->vertex_count - 2;
 }
 
-#ifdef PS2_GS_LIGHTMAP_PROBE
+#if defined(PS2_GS_LIGHTMAP_PROBE) || defined(PS2_GS_LIGHTMAP_BATCH)
 static float world_batch_surface_area(const gs_world_batch_surface_t *surface)
 {
 	float area = 0.0f;
@@ -371,32 +371,19 @@ static void build_lightmap_probe(const gs_world_batch_surface_t *surface)
 	}
 }
 
-static void draw_lightmap_probe(void)
+static int lightmap_surface_eligible(
+	const gs_world_batch_surface_t *surface)
 {
-	const gs_world_batch_surface_t *surface = NULL;
-	float largest_area = 0.0f;
+	return surface->lightmap_samples && surface->lightmap_width > 0 &&
+		surface->lightmap_height > 0 && surface->lightmap_width <= 32 &&
+		surface->lightmap_height <= 32 && !surface->lightmap_dynamic;
+}
+
+static void draw_lightmap_surface(
+	const gs_world_batch_surface_t *surface)
+{
 	int i;
 	int triangle_vertex_count;
-
-	if (!lightmap_probe_texture_ready)
-		return;
-	for (i = 0; i < world_batch_count; ++i)
-	{
-		float area;
-		if (!world_batch[i].lightmap_samples ||
-			world_batch[i].lightmap_width > 32 ||
-			world_batch[i].lightmap_height > 32 ||
-			world_batch[i].lightmap_dynamic)
-			continue;
-		area = world_batch_surface_area(&world_batch[i]);
-		if (area > largest_area)
-		{
-			largest_area = area;
-			surface = &world_batch[i];
-		}
-	}
-	if (!surface)
-		return;
 
 	build_lightmap_probe(surface);
 	upload_image(lightmap_probe_texture, 64, GS_PSM_32,
@@ -443,6 +430,43 @@ static void draw_lightmap_probe(void)
 		}
 	}
 	SEND_GS_PACKET(gs_dma_buf);
+}
+
+static void draw_lightmap_probe(void)
+{
+	if (!lightmap_probe_texture_ready)
+		return;
+
+	#ifdef PS2_GS_LIGHTMAP_BATCH
+	{
+		int i;
+		for (i = 0; i < world_batch_count; ++i)
+		{
+			if (lightmap_surface_eligible(&world_batch[i]))
+				draw_lightmap_surface(&world_batch[i]);
+		}
+	}
+	#else
+	{
+		const gs_world_batch_surface_t *surface = NULL;
+		float largest_area = 0.0f;
+		int i;
+		for (i = 0; i < world_batch_count; ++i)
+		{
+			float area;
+			if (!lightmap_surface_eligible(&world_batch[i]))
+				continue;
+			area = world_batch_surface_area(&world_batch[i]);
+			if (area > largest_area)
+			{
+				largest_area = area;
+				surface = &world_batch[i];
+			}
+		}
+		if (surface)
+			draw_lightmap_surface(surface);
+	}
+	#endif
 }
 #endif
 
@@ -503,7 +527,7 @@ static void draw_world_batch(void)
 			draw_world_batch_surface(surface);
 		}
 	}
-	#ifdef PS2_GS_LIGHTMAP_PROBE
+	#if defined(PS2_GS_LIGHTMAP_PROBE) || defined(PS2_GS_LIGHTMAP_BATCH)
 	draw_lightmap_probe();
 	#endif
 
@@ -858,7 +882,7 @@ void gs_init(GS_MODE mode)
 		viewmodel_texture = viewmodel_texture_ready ? (uint32)address : 0;
 		viewmodel_overlay_active = 0;
 	}
-	#ifdef PS2_GS_LIGHTMAP_PROBE
+	#if defined(PS2_GS_LIGHTMAP_PROBE) || defined(PS2_GS_LIGHTMAP_BATCH)
 	{
 		int address = graph_vram_allocate(64, 32, GS_PSM_32,
 			GRAPH_ALIGN_PAGE);

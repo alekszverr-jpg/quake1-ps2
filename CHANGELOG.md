@@ -36,6 +36,8 @@ and the project follows [Semantic Versioning](https://semver.org/).
   light state to the experimental GS world queue, plus `LM` diagnostics.
 - Added an isolated `--gs-lightmap-probe` profile that uploads and blends the
   static lightmap of the largest selected GS world surface.
+- Added a `--gs-lightmap-batch` validation profile that blends lightmaps over
+  every eligible static surface in the bounded GS world batch.
 
 ### Changed
 
@@ -72,14 +74,16 @@ and the project follows [Semantic Versioning](https://semver.org/).
 - Confirmed the first GS lightmap pass follows the selected polygon without
   shifted coordinates, inverted lighting, geometry spill, or view-model
   occlusion in the same three repeatable scenes.
+- Confirmed batch lightmap blending on seventeen, nine, and four static
+  surfaces without light leaking, polygon spill, or view-model occlusion.
 
 ### Known issues
 
 - The view model is protected by a transparent software-capture overlay; its
   geometry and texture are not submitted directly through the GS path yet.
-- Direct world surfaces still use unlit base textures except for the isolated
-  single-surface static-lightmap probe; batched static and dynamic lightmaps
-  have not been ported yet.
+- The bounded direct-world batch now supports validated static lightmaps, but
+  they are uploaded per surface per frame; cached and dynamic lightmaps have
+  not been ported yet.
 
 ## [0.4.3] - 2026-08-09
 

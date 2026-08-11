@@ -171,6 +171,11 @@ def parse_args() -> argparse.Namespace:
         help="blend one static lightmap over the largest GS world-batch surface",
     )
     parser.add_argument(
+        "--gs-lightmap-batch",
+        action="store_true",
+        help="blend static lightmaps over every eligible GS world-batch surface",
+    )
+    parser.add_argument(
         "--jobs",
         type=int,
         default=max(1, os.cpu_count() or 1),
@@ -249,6 +254,8 @@ def main() -> int:
         build_profile = f"{build_profile}-world-batch"
     if args.gs_lightmap_probe:
         build_profile = f"{build_profile}-lightmap-probe"
+    if args.gs_lightmap_batch:
+        build_profile = f"{build_profile}-lightmap-batch"
     if args.span_block != 16:
         build_profile = f"{build_profile}-span{args.span_block}"
     build_dir = ROOT / "build" / build_profile
@@ -326,6 +333,14 @@ def main() -> int:
         if not args.gs_world_batch:
             raise ValueError("--gs-lightmap-probe requires --gs-world-batch")
         common_flags.append("-DPS2_GS_LIGHTMAP_PROBE")
+    if args.gs_lightmap_batch:
+        if not args.gs_world_batch:
+            raise ValueError("--gs-lightmap-batch requires --gs-world-batch")
+        if args.gs_lightmap_probe:
+            raise ValueError(
+                "--gs-lightmap-batch cannot be combined with --gs-lightmap-probe"
+            )
+        common_flags.append("-DPS2_GS_LIGHTMAP_BATCH")
 
     compile_jobs: list[tuple[Path, Path]] = []
     for index, source in enumerate(sources):
