@@ -21,6 +21,9 @@ typedef struct ps2_gs_texture_stats_s
 	int lightmap_surfaces;
 	int lightmap_dynamic;
 	int lightmap_texels;
+	int lightmap_cache_hits;
+	int lightmap_cache_uploads;
+	int lightmap_cache_slots;
 } ps2_gs_texture_stats_t;
 
 #define PS2_GS_WORLD_PROBE_MAX_VERTS 16

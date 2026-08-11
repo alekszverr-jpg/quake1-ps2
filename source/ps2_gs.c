@@ -102,10 +102,37 @@ static uint16 viewmodel_overlay_x;
 static uint16 viewmodel_overlay_y;
 static uint16 viewmodel_overlay_width;
 static uint16 viewmodel_overlay_height;
+#if defined(PS2_GS_LIGHTMAP_PROBE) || defined(PS2_GS_LIGHTMAP_BATCH) || \
+	defined(PS2_GS_LIGHTMAP_CACHE)
+static uint32 lightmap_rgba[32 * 32] __attribute__((aligned(64)));
+#endif
 #if defined(PS2_GS_LIGHTMAP_PROBE) || defined(PS2_GS_LIGHTMAP_BATCH)
 static uint32 lightmap_probe_texture;
 static int lightmap_probe_texture_ready;
-static uint32 lightmap_probe_rgba[32 * 32] __attribute__((aligned(64)));
+#endif
+#ifdef PS2_GS_LIGHTMAP_CACHE
+/* Keep the first persistent-cache experiment deliberately below the VRAM
+ * ceiling.  The 32-slot variant left too little headroom and produced reads
+ * from unrelated GS resources on both world geometry and tiny fragments. */
+#define GS_LIGHTMAP_CACHE_SLOTS 8
+typedef struct gs_lightmap_slot_s
+{
+	const void *key;
+	uint32 address;
+	uint32 last_used;
+	uint16 width;
+	uint16 height;
+	int scales[4];
+	int ambient_light;
+} gs_lightmap_slot_t;
+static gs_lightmap_slot_t lightmap_cache[GS_LIGHTMAP_CACHE_SLOTS];
+static uint32 lightmap_use_serial;
+static int lightmap_cache_ready;
+static int lightmap_cache_slot_count;
+static int lightmap_cache_frame_hits;
+static int lightmap_cache_frame_uploads;
+static int lightmap_cache_last_hits;
+static int lightmap_cache_last_uploads;
 #endif
 #endif
 
@@ -334,7 +361,8 @@ static void draw_world_batch_surface(const gs_world_batch_surface_t *surface)
 	texture_stats.world_triangles += surface->vertex_count - 2;
 }
 
-#if defined(PS2_GS_LIGHTMAP_PROBE) || defined(PS2_GS_LIGHTMAP_BATCH)
+#if defined(PS2_GS_LIGHTMAP_PROBE) || defined(PS2_GS_LIGHTMAP_BATCH) || \
+	defined(PS2_GS_LIGHTMAP_CACHE)
 static float world_batch_surface_area(const gs_world_batch_surface_t *surface)
 {
 	float area = 0.0f;
@@ -366,7 +394,7 @@ static void build_lightmap_probe(const gs_world_batch_surface_t *surface)
 			brightness = 255;
 		if (brightness < 0)
 			brightness = 0;
-		lightmap_probe_rgba[i] =
+		lightmap_rgba[i] =
 			(uint32)(((255 - brightness) * 128 / 255) << 24);
 	}
 }
@@ -379,18 +407,96 @@ static int lightmap_surface_eligible(
 		surface->lightmap_height <= 32 && !surface->lightmap_dynamic;
 }
 
+#ifdef PS2_GS_LIGHTMAP_CACHE
+static uint32 lightmap_cache_touch(
+	const gs_world_batch_surface_t *surface)
+{
+	int candidate = -1;
+	int i;
+
+	if (!lightmap_cache_ready)
+		return 0;
+	lightmap_use_serial++;
+	if (!lightmap_use_serial)
+	{
+		for (i = 0; i < lightmap_cache_slot_count; ++i)
+			lightmap_cache[i].last_used = 0;
+		lightmap_use_serial = 1;
+	}
+	for (i = 0; i < lightmap_cache_slot_count; ++i)
+	{
+		gs_lightmap_slot_t *slot = &lightmap_cache[i];
+		if (slot->key == surface->lightmap_samples)
+		{
+			if (slot->width == surface->lightmap_width &&
+				slot->height == surface->lightmap_height &&
+				slot->ambient_light == surface->ambient_light &&
+				!memcmp(slot->scales, surface->lightmap_scales,
+					sizeof(slot->scales)))
+			{
+				slot->last_used = lightmap_use_serial;
+				lightmap_cache_frame_hits++;
+				return slot->address;
+			}
+			/* Rebuild this surface in place when a lightstyle changes. */
+			if (candidate < 0)
+				candidate = i;
+			continue;
+		}
+		if (!slot->key && candidate < 0)
+			candidate = i;
+	}
+	if (candidate < 0)
+	{
+		candidate = 0;
+		for (i = 1; i < lightmap_cache_slot_count; ++i)
+		{
+			if (lightmap_cache[i].last_used <
+				lightmap_cache[candidate].last_used)
+				candidate = i;
+		}
+	}
+	build_lightmap_probe(surface);
+	upload_image(lightmap_cache[candidate].address, 64, GS_PSM_32,
+		surface->lightmap_width, surface->lightmap_height,
+		lightmap_rgba,
+		surface->lightmap_width * surface->lightmap_height *
+			sizeof(lightmap_rgba[0]));
+	lightmap_cache[candidate].key = surface->lightmap_samples;
+	lightmap_cache[candidate].last_used = lightmap_use_serial;
+	lightmap_cache[candidate].width = surface->lightmap_width;
+	lightmap_cache[candidate].height = surface->lightmap_height;
+	memcpy(lightmap_cache[candidate].scales, surface->lightmap_scales,
+		sizeof(lightmap_cache[candidate].scales));
+	lightmap_cache[candidate].ambient_light = surface->ambient_light;
+	lightmap_cache_frame_uploads++;
+	texture_stats.lightmap_cache_hits = lightmap_cache_frame_hits;
+	texture_stats.lightmap_cache_uploads = lightmap_cache_frame_uploads;
+	texture_stats.lightmap_cache_slots = lightmap_cache_slot_count;
+	return lightmap_cache[candidate].address;
+}
+#endif
+
 static void draw_lightmap_surface(
 	const gs_world_batch_surface_t *surface)
 {
+	uint32 texture_address;
 	int i;
 	int triangle_vertex_count;
 
+	#ifdef PS2_GS_LIGHTMAP_CACHE
+	texture_address = lightmap_cache_touch(surface);
+	if (!texture_address)
+		return;
+	#else
 	build_lightmap_probe(surface);
 	upload_image(lightmap_probe_texture, 64, GS_PSM_32,
 		surface->lightmap_width, surface->lightmap_height,
-		lightmap_probe_rgba,
+		lightmap_rgba,
 		surface->lightmap_width * surface->lightmap_height *
-			sizeof(lightmap_probe_rgba[0]));
+			sizeof(lightmap_rgba[0]));
+	texture_address = lightmap_probe_texture;
+	#endif
 
 	triangle_vertex_count = (surface->vertex_count - 2) * 3;
 	BEGIN_GS_PACKET(gs_dma_buf);
@@ -403,7 +509,7 @@ static void draw_lightmap_surface(
 	GIF_DATA_AD(gs_dma_buf, texflush, GS_SET_TEXFLUSH(0));
 	GIF_DATA_AD(gs_dma_buf, tex1_1, GS_SET_TEX1(1, 0, 0, 0, 0, 0, 0));
 	GIF_DATA_AD(gs_dma_buf, tex0_1,
-		GS_SET_TEX0(lightmap_probe_texture >> 6, 1, GS_PSM_32,
+		GS_SET_TEX0(texture_address >> 6, 1, GS_PSM_32,
 			texture_log2(surface->lightmap_width),
 			texture_log2(surface->lightmap_height), 1, 1,
 			0, 0, 0, 0, 1));
@@ -434,10 +540,12 @@ static void draw_lightmap_surface(
 
 static void draw_lightmap_probe(void)
 {
+	#ifndef PS2_GS_LIGHTMAP_CACHE
 	if (!lightmap_probe_texture_ready)
 		return;
+	#endif
 
-	#ifdef PS2_GS_LIGHTMAP_BATCH
+	#if defined(PS2_GS_LIGHTMAP_BATCH) || defined(PS2_GS_LIGHTMAP_CACHE)
 	{
 		int i;
 		for (i = 0; i < world_batch_count; ++i)
@@ -466,6 +574,13 @@ static void draw_lightmap_probe(void)
 		if (surface)
 			draw_lightmap_surface(surface);
 	}
+	#endif
+	#ifdef PS2_GS_LIGHTMAP_CACHE
+	/* Preserve the completed GS lightmap pass until the next software frame
+	 * asks for diagnostic statistics.  The metrics overlay is drawn before
+	 * put_image8(), so publishing the live counters there is one frame late. */
+	lightmap_cache_last_hits = lightmap_cache_frame_hits;
+	lightmap_cache_last_uploads = lightmap_cache_frame_uploads;
 	#endif
 }
 #endif
@@ -527,7 +642,8 @@ static void draw_world_batch(void)
 			draw_world_batch_surface(surface);
 		}
 	}
-	#if defined(PS2_GS_LIGHTMAP_PROBE) || defined(PS2_GS_LIGHTMAP_BATCH)
+	#if defined(PS2_GS_LIGHTMAP_PROBE) || defined(PS2_GS_LIGHTMAP_BATCH) || \
+		defined(PS2_GS_LIGHTMAP_CACHE)
 	draw_lightmap_probe();
 	#endif
 
@@ -754,11 +870,35 @@ void PS2_GS_TextureCacheReset(void)
 	}
 	memset(&texture_stats, 0, sizeof(texture_stats));
 	texture_use_serial = 0;
+	#ifdef PS2_GS_LIGHTMAP_CACHE
+	for (i = 0; i < lightmap_cache_slot_count; ++i)
+	{
+		lightmap_cache[i].key = NULL;
+		lightmap_cache[i].last_used = 0;
+	}
+	lightmap_use_serial = 0;
+	lightmap_cache_frame_hits = 0;
+	lightmap_cache_frame_uploads = 0;
+	lightmap_cache_last_hits = 0;
+	lightmap_cache_last_uploads = 0;
+	#endif
 }
 
 void PS2_GS_TextureCacheBeginFrame(void)
 {
+	#ifdef PS2_GS_LIGHTMAP_CACHE
+	lightmap_cache_frame_hits = 0;
+	lightmap_cache_frame_uploads = 0;
+	#endif
 	memset(&texture_stats, 0, sizeof(texture_stats));
+#ifdef PS2_GS_LIGHTMAP_CACHE
+	/* The GS lightmap pass runs later in VID_Update, after metrics are drawn.
+	 * Publish the counters from the last completed pass here so they survive
+	 * the per-frame statistics reset and describe one coherent frame. */
+	texture_stats.lightmap_cache_hits = lightmap_cache_last_hits;
+	texture_stats.lightmap_cache_uploads = lightmap_cache_last_uploads;
+	texture_stats.lightmap_cache_slots = lightmap_cache_slot_count;
+#endif
 #ifdef PS2_GS_TEXTURE_PROBE
 	texture_probe_slot = -1;
 #endif
@@ -920,6 +1060,22 @@ void gs_init(GS_MODE mode)
 		}
 		texture_cache[i].address = address;
 	}
+	#ifdef PS2_GS_LIGHTMAP_CACHE
+	/* The indexed presenter and base-texture cache have priority.  Populate
+	 * the lightmap cache from the VRAM that remains, retaining every slot
+	 * that fits instead of disabling the entire cache on the first failure. */
+	lightmap_cache_slot_count = 0;
+	for (i = 0; i < GS_LIGHTMAP_CACHE_SLOTS; ++i)
+	{
+		int address = graph_vram_allocate(64, 32, GS_PSM_32,
+			GRAPH_ALIGN_PAGE);
+		if (address < 0)
+			break;
+		lightmap_cache[i].address = address;
+		lightmap_cache_slot_count++;
+	}
+	lightmap_cache_ready = lightmap_cache_slot_count > 0;
+	#endif
 	PS2_GS_TextureCacheReset();
 	indexed_presenter_ready = 0;
 #else

@@ -207,11 +207,14 @@ static void VID_DrawMetrics(void)
 	#ifdef PS2_EXPERIMENTAL_GS
 	texture_stats = PS2_GS_GetTextureStats();
 	snprintf(line, sizeof(line),
-		"CONV %4.1f GS %4.1f TX %i/%i WB %i LM %i/%i",
+		"CONV %4.1f GS %4.1f TX %i/%i WB %i LM %i/%i LC %i/%i/%i",
 		metrics_convert_ms, metrics_gs_ms, texture_stats->uploads,
 		texture_stats->touches, texture_stats->world_queued,
 		texture_stats->lightmap_surfaces,
-		texture_stats->lightmap_dynamic);
+		texture_stats->lightmap_dynamic,
+		texture_stats->lightmap_cache_hits,
+		texture_stats->lightmap_cache_uploads,
+		texture_stats->lightmap_cache_slots);
 	#else
 	snprintf(line, sizeof(line), "CONV %4.1f GS %4.1f",
 		metrics_convert_ms, metrics_gs_ms);

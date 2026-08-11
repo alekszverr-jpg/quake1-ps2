@@ -38,6 +38,8 @@ and the project follows [Semantic Versioning](https://semver.org/).
   static lightmap of the largest selected GS world surface.
 - Added a `--gs-lightmap-batch` validation profile that blends lightmaps over
   every eligible static surface in the bounded GS world batch.
+- Added an optional eight-slot persistent GS lightmap cache with LRU
+  replacement, lightstyle-aware invalidation, and `LC` hit/upload diagnostics.
 
 ### Changed
 
@@ -76,14 +78,16 @@ and the project follows [Semantic Versioning](https://semver.org/).
   occlusion in the same three repeatable scenes.
 - Confirmed batch lightmap blending on seventeen, nine, and four static
   surfaces without light leaking, polygon spill, or view-model occlusion.
+- Confirmed the persistent cache eliminates repeat uploads after warm-up in
+  stable scenes (`LC 2/0/8` and `LC 4/0/8`). Limiting the cache to eight slots
+  also removes the VRAM corruption seen with the original 32-slot experiment.
 
 ### Known issues
 
 - The view model is protected by a transparent software-capture overlay; its
   geometry and texture are not submitted directly through the GS path yet.
-- The bounded direct-world batch now supports validated static lightmaps, but
-  they are uploaded per surface per frame; cached and dynamic lightmaps have
-  not been ported yet.
+- The bounded direct-world batch now caches validated static lightmaps in
+  eight safe VRAM slots; dynamic lightmaps have not been ported yet.
 
 ## [0.4.3] - 2026-08-09
 
