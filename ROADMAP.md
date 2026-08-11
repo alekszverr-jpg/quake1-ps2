@@ -64,6 +64,8 @@ corrected; PAL and 480p remain to be validated.
   composited after direct GS world surfaces.
 - [x] Carry lightmap dimensions, sample/style references, and dynamic-light
   state with every selected GS world surface.
+- [x] Validate static lightmap upload, perspective coordinates, and blending
+  on one isolated GS world surface.
 - [ ] Upload and blend static and dynamic lightmaps.
 - [ ] Port sky, turbulent water, alias models, sprites, particles, and the
   view model, retaining the software path until feature parity is reached.

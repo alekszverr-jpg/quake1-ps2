@@ -34,6 +34,8 @@ and the project follows [Semantic Versioning](https://semver.org/).
   world surfaces.
 - Added per-surface lightmap dimensions, sample/style references, and dynamic
   light state to the experimental GS world queue, plus `LM` diagnostics.
+- Added an isolated `--gs-lightmap-probe` profile that uploads and blends the
+  static lightmap of the largest selected GS world surface.
 
 ### Changed
 
@@ -67,13 +69,17 @@ and the project follows [Semantic Versioning](https://semver.org/).
   selected batch surfaces.
 - Confirmed every selected GS surface in three repeatable scenes exposes valid
   static lightmap data (`19/19`, `0/0`, and `4/4` selected/lightmapped).
+- Confirmed the first GS lightmap pass follows the selected polygon without
+  shifted coordinates, inverted lighting, geometry spill, or view-model
+  occlusion in the same three repeatable scenes.
 
 ### Known issues
 
 - The view model is protected by a transparent software-capture overlay; its
   geometry and texture are not submitted directly through the GS path yet.
-- Direct world surfaces currently use unlit base textures; static and dynamic
-  lightmap blending has not been ported to the GS path yet.
+- Direct world surfaces still use unlit base textures except for the isolated
+  single-surface static-lightmap probe; batched static and dynamic lightmaps
+  have not been ported yet.
 
 ## [0.4.3] - 2026-08-09
 

@@ -43,6 +43,11 @@ static void PS2_GS_ConsiderWorldSurface(surf_t *draw_surface,
 	float min_t = 999999.0f;
 	float s_offset;
 	float t_offset;
+	int lightmap_width = (surface->extents[0] >> 4) + 1;
+	int lightmap_height = (surface->extents[1] >> 4) + 1;
+	int lightmap_pow2_width = 1;
+	int lightmap_pow2_height = 1;
+	int lightmap_scales[MAXLIGHTMAPS];
 	int i;
 
 	if (!poly || poly->numverts < 3 ||
@@ -82,6 +87,10 @@ static void PS2_GS_ConsiderWorldSurface(surf_t *draw_surface,
 
 	s_offset = floorf(min_s);
 	t_offset = floorf(min_t);
+	while (lightmap_pow2_width < lightmap_width)
+		lightmap_pow2_width <<= 1;
+	while (lightmap_pow2_height < lightmap_height)
+		lightmap_pow2_height <<= 1;
 	for (i = 0; i < poly->numverts; ++i)
 	{
 		int next = (i + 1) % poly->numverts;
@@ -94,6 +103,10 @@ static void PS2_GS_ConsiderWorldSurface(surf_t *draw_surface,
 		/* GS interpolates S, T and Q, then samples at S/Q and T/Q. */
 		vertices[i].s = s * vertices[i].q;
 		vertices[i].t = t * vertices[i].q;
+		vertices[i].lightmap_s = poly->verts[i].lightmapcoord[0] *
+			lightmap_width / lightmap_pow2_width * vertices[i].q;
+		vertices[i].lightmap_t = poly->verts[i].lightmapcoord[1] *
+			lightmap_height / lightmap_pow2_height * vertices[i].q;
 		area += (vertices[i].x / 16.0f) * (vertices[next].y / 16.0f) -
 			(vertices[next].x / 16.0f) * (vertices[i].y / 16.0f);
 	}
@@ -113,11 +126,14 @@ static void PS2_GS_ConsiderWorldSurface(surf_t *draw_surface,
 		return;
 
 	#ifdef PS2_GS_WORLD_BATCH
+	for (i = 0; i < MAXLIGHTMAPS; ++i)
+		lightmap_scales[i] = surface->styles[i] == 255 ? 0 :
+			d_lightstylevalue[surface->styles[i]];
 	PS2_GS_WorldBatchAdd(texture_slot, texture, texture->width,
 		texture->height, (byte *)texture + texture->offsets[0],
-		(surface->extents[0] >> 4) + 1,
-		(surface->extents[1] >> 4) + 1, surface->samples,
-		surface->styles, surface->dlightframe == r_framecount,
+		lightmap_width, lightmap_height, surface->samples,
+		surface->styles, lightmap_scales, r_refdef.ambientlight,
+		surface->dlightframe == r_framecount,
 		vertices, poly->numverts);
 	#else
 	PS2_GS_WorldProbeConsider(texture_slot, texture, texture->width,

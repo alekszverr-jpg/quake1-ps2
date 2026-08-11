@@ -32,6 +32,8 @@ typedef struct ps2_gs_screen_vertex_s
 	unsigned short y;
 	float s;
 	float t;
+	float lightmap_s;
+	float lightmap_t;
 	float q;
 } ps2_gs_screen_vertex_t;
 
@@ -49,7 +51,8 @@ void PS2_GS_WorldBatchAdd(int texture_slot, const void *texture_key,
 	const unsigned char *texture_pixels,
 	int lightmap_width, int lightmap_height,
 	const unsigned char *lightmap_samples,
-	const unsigned char *lightmap_styles, int lightmap_dynamic,
+	const unsigned char *lightmap_styles, const int *lightmap_scales,
+	int ambient_light, int lightmap_dynamic,
 	const ps2_gs_screen_vertex_t *vertices, int vertex_count);
 
 #endif

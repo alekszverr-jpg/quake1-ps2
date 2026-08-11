@@ -102,6 +102,11 @@ static uint16 viewmodel_overlay_x;
 static uint16 viewmodel_overlay_y;
 static uint16 viewmodel_overlay_width;
 static uint16 viewmodel_overlay_height;
+#ifdef PS2_GS_LIGHTMAP_PROBE
+static uint32 lightmap_probe_texture;
+static int lightmap_probe_texture_ready;
+static uint32 lightmap_probe_rgba[32 * 32] __attribute__((aligned(64)));
+#endif
 #endif
 
 #define GS_TEXTURE_CACHE_SLOTS 24
@@ -174,6 +179,8 @@ typedef struct gs_world_batch_surface_s
 	int lightmap_height;
 	const unsigned char *lightmap_samples;
 	unsigned char lightmap_styles[4];
+	int lightmap_scales[4];
+	int ambient_light;
 	int lightmap_dynamic;
 	int vertex_count;
 	ps2_gs_screen_vertex_t vertices[PS2_GS_WORLD_PROBE_MAX_VERTS];
@@ -327,6 +334,118 @@ static void draw_world_batch_surface(const gs_world_batch_surface_t *surface)
 	texture_stats.world_triangles += surface->vertex_count - 2;
 }
 
+#ifdef PS2_GS_LIGHTMAP_PROBE
+static float world_batch_surface_area(const gs_world_batch_surface_t *surface)
+{
+	float area = 0.0f;
+	int i;
+	for (i = 0; i < surface->vertex_count; ++i)
+	{
+		const ps2_gs_screen_vertex_t *a = &surface->vertices[i];
+		const ps2_gs_screen_vertex_t *b =
+			&surface->vertices[(i + 1) % surface->vertex_count];
+		area += (a->x / 16.0f) * (b->y / 16.0f) -
+			(b->x / 16.0f) * (a->y / 16.0f);
+	}
+	return area < 0.0f ? -area : area;
+}
+
+static void build_lightmap_probe(const gs_world_batch_surface_t *surface)
+{
+	int size = surface->lightmap_width * surface->lightmap_height;
+	int i;
+	for (i = 0; i < size; ++i)
+	{
+		int brightness = surface->ambient_light;
+		int map;
+		for (map = 0; map < 4 && surface->lightmap_styles[map] != 255;
+			++map)
+			brightness += surface->lightmap_samples[map * size + i] *
+				surface->lightmap_scales[map] >> 8;
+		if (brightness > 255)
+			brightness = 255;
+		if (brightness < 0)
+			brightness = 0;
+		lightmap_probe_rgba[i] =
+			(uint32)(((255 - brightness) * 128 / 255) << 24);
+	}
+}
+
+static void draw_lightmap_probe(void)
+{
+	const gs_world_batch_surface_t *surface = NULL;
+	float largest_area = 0.0f;
+	int i;
+	int triangle_vertex_count;
+
+	if (!lightmap_probe_texture_ready)
+		return;
+	for (i = 0; i < world_batch_count; ++i)
+	{
+		float area;
+		if (!world_batch[i].lightmap_samples ||
+			world_batch[i].lightmap_width > 32 ||
+			world_batch[i].lightmap_height > 32 ||
+			world_batch[i].lightmap_dynamic)
+			continue;
+		area = world_batch_surface_area(&world_batch[i]);
+		if (area > largest_area)
+		{
+			largest_area = area;
+			surface = &world_batch[i];
+		}
+	}
+	if (!surface)
+		return;
+
+	build_lightmap_probe(surface);
+	upload_image(lightmap_probe_texture, 64, GS_PSM_32,
+		surface->lightmap_width, surface->lightmap_height,
+		lightmap_probe_rgba,
+		surface->lightmap_width * surface->lightmap_height *
+			sizeof(lightmap_probe_rgba[0]));
+
+	triangle_vertex_count = (surface->vertex_count - 2) * 3;
+	BEGIN_GS_PACKET(gs_dma_buf);
+	GIF_TAG_AD(gs_dma_buf, 9 + triangle_vertex_count * 3, 1, 0, 0, 0);
+	GIF_DATA_AD(gs_dma_buf, zbuf_1,
+		GS_SET_ZBUF(depth_buffer >> 11, GS_PSMZ_16, 1));
+	GIF_DATA_AD(gs_dma_buf, test_1,
+		GS_SET_TEST(0, 0, 0, 0, 0, 0, 1, 2));
+	GIF_DATA_AD(gs_dma_buf, alpha_1, GS_ALPHA(0, 1, 0, 1, 0));
+	GIF_DATA_AD(gs_dma_buf, texflush, GS_SET_TEXFLUSH(0));
+	GIF_DATA_AD(gs_dma_buf, tex1_1, GS_SET_TEX1(1, 0, 0, 0, 0, 0, 0));
+	GIF_DATA_AD(gs_dma_buf, tex0_1,
+		GS_SET_TEX0(lightmap_probe_texture >> 6, 1, GS_PSM_32,
+			texture_log2(surface->lightmap_width),
+			texture_log2(surface->lightmap_height), 1, 1,
+			0, 0, 0, 0, 1));
+	GIF_DATA_AD(gs_dma_buf, clamp_1,
+		GS_SET_CLAMP(1, 1, 0, surface->lightmap_width - 1,
+			0, surface->lightmap_height - 1));
+	GIF_DATA_AD(gs_dma_buf, prim,
+		GS_PRIM(PRIM_TRI, 0, 1, 0, 1, 0, 0, 0, 0));
+	GIF_DATA_AD(gs_dma_buf, rgbaq, GS_RGBAQ(128, 128, 128, 128, 0));
+	for (i = 1; i < surface->vertex_count - 1; ++i)
+	{
+		int indices[3] = {0, i, i + 1};
+		int corner;
+		for (corner = 0; corner < 3; ++corner)
+		{
+			const ps2_gs_screen_vertex_t *vertex =
+				&surface->vertices[indices[corner]];
+			GIF_DATA_AD(gs_dma_buf, st,
+				pack_st(vertex->lightmap_s, vertex->lightmap_t));
+			GIF_DATA_AD(gs_dma_buf, rgbaq, pack_rgbaq(vertex->q));
+			GIF_DATA_AD(gs_dma_buf, xyz2,
+				GS_XYZ2(vertex->x, vertex->y,
+					world_depth(vertex->q)));
+		}
+	}
+	SEND_GS_PACKET(gs_dma_buf);
+}
+#endif
+
 static void draw_world_batch(void)
 {
 	int group_index;
@@ -384,6 +503,9 @@ static void draw_world_batch(void)
 			draw_world_batch_surface(surface);
 		}
 	}
+	#ifdef PS2_GS_LIGHTMAP_PROBE
+	draw_lightmap_probe();
+	#endif
 
 	BEGIN_GS_PACKET(gs_dma_buf);
 	GIF_TAG_AD(gs_dma_buf, 2, 1, 0, 0, 0);
@@ -453,7 +575,8 @@ void PS2_GS_WorldBatchAdd(int texture_slot, const void *texture_key,
 	const unsigned char *texture_pixels,
 	int lightmap_width, int lightmap_height,
 	const unsigned char *lightmap_samples,
-	const unsigned char *lightmap_styles, int lightmap_dynamic,
+	const unsigned char *lightmap_styles, const int *lightmap_scales,
+	int ambient_light, int lightmap_dynamic,
 	const ps2_gs_screen_vertex_t *vertices, int vertex_count)
 {
 	gs_world_batch_surface_t *surface;
@@ -474,6 +597,9 @@ void PS2_GS_WorldBatchAdd(int texture_slot, const void *texture_key,
 	surface->lightmap_samples = lightmap_samples;
 	memcpy(surface->lightmap_styles, lightmap_styles,
 		sizeof(surface->lightmap_styles));
+	memcpy(surface->lightmap_scales, lightmap_scales,
+		sizeof(surface->lightmap_scales));
+	surface->ambient_light = ambient_light;
 	surface->lightmap_dynamic = lightmap_dynamic;
 	if (lightmap_samples && lightmap_width > 0 && lightmap_height > 0)
 	{
@@ -491,13 +617,15 @@ void PS2_GS_WorldBatchAdd(int texture_slot, const void *texture_key,
 	const unsigned char *texture_pixels,
 	int lightmap_width, int lightmap_height,
 	const unsigned char *lightmap_samples,
-	const unsigned char *lightmap_styles, int lightmap_dynamic,
+	const unsigned char *lightmap_styles, const int *lightmap_scales,
+	int ambient_light, int lightmap_dynamic,
 	const ps2_gs_screen_vertex_t *vertices, int vertex_count)
 {
 	(void)texture_slot; (void)texture_key; (void)texture_width;
 	(void)texture_height; (void)texture_pixels; (void)vertices;
 	(void)lightmap_width; (void)lightmap_height; (void)lightmap_samples;
-	(void)lightmap_styles; (void)lightmap_dynamic;
+	(void)lightmap_styles; (void)lightmap_scales; (void)ambient_light;
+	(void)lightmap_dynamic;
 	(void)vertex_count;
 }
 #endif
@@ -730,6 +858,15 @@ void gs_init(GS_MODE mode)
 		viewmodel_texture = viewmodel_texture_ready ? (uint32)address : 0;
 		viewmodel_overlay_active = 0;
 	}
+	#ifdef PS2_GS_LIGHTMAP_PROBE
+	{
+		int address = graph_vram_allocate(64, 32, GS_PSM_32,
+			GRAPH_ALIGN_PAGE);
+		lightmap_probe_texture_ready = address >= 0;
+		lightmap_probe_texture = lightmap_probe_texture_ready
+			? (uint32)address : 0;
+	}
+	#endif
 	#endif
 	/*
 	 * PSMT8 pages are 128x64 pixels. graph_vram_allocate() rounds the final
