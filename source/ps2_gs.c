@@ -24,6 +24,10 @@ extern qword_t *draw_texture_flush(qword_t *q);
 #include "ps2_gs.h"
 #ifdef PS2_EXPERIMENTAL_GS
 #include "ps2_gs_texture.h"
+#ifdef PS2_GS_DYNAMIC_LIGHTMAPS
+extern void R_AddDynamicSurfaceLights(msurface_t *surf,
+	unsigned *light_values);
+#endif
 #endif
 
 /* Legacy ps2_gs.h aliases EE registers as v0/v1/t0/t1 macros. They collide
@@ -105,6 +109,9 @@ static uint16 viewmodel_overlay_height;
 #if defined(PS2_GS_LIGHTMAP_PROBE) || defined(PS2_GS_LIGHTMAP_BATCH) || \
 	defined(PS2_GS_LIGHTMAP_CACHE)
 static uint32 lightmap_rgba[32 * 32] __attribute__((aligned(64)));
+#ifdef PS2_GS_DYNAMIC_LIGHTMAPS
+static unsigned dynamic_lightmap[32 * 32] __attribute__((aligned(64)));
+#endif
 #endif
 #if defined(PS2_GS_LIGHTMAP_PROBE) || defined(PS2_GS_LIGHTMAP_BATCH)
 static uint32 lightmap_probe_texture;
@@ -209,6 +216,7 @@ typedef struct gs_world_batch_surface_s
 	int lightmap_scales[4];
 	int ambient_light;
 	int lightmap_dynamic;
+	msurface_t *lightmap_surface;
 	int vertex_count;
 	ps2_gs_screen_vertex_t vertices[PS2_GS_WORLD_PROBE_MAX_VERTS];
 } gs_world_batch_surface_t;
@@ -382,6 +390,14 @@ static void build_lightmap_probe(const gs_world_batch_surface_t *surface)
 {
 	int size = surface->lightmap_width * surface->lightmap_height;
 	int i;
+	#ifdef PS2_GS_DYNAMIC_LIGHTMAPS
+	if (surface->lightmap_dynamic && surface->lightmap_surface)
+	{
+		memset(dynamic_lightmap, 0, size * sizeof(dynamic_lightmap[0]));
+		R_AddDynamicSurfaceLights(surface->lightmap_surface,
+			dynamic_lightmap);
+	}
+	#endif
 	for (i = 0; i < size; ++i)
 	{
 		int brightness = surface->ambient_light;
@@ -390,6 +406,10 @@ static void build_lightmap_probe(const gs_world_batch_surface_t *surface)
 			++map)
 			brightness += surface->lightmap_samples[map * size + i] *
 				surface->lightmap_scales[map] >> 8;
+		#ifdef PS2_GS_DYNAMIC_LIGHTMAPS
+		if (surface->lightmap_dynamic && surface->lightmap_surface)
+			brightness += dynamic_lightmap[i] >> 8;
+		#endif
 		if (brightness > 255)
 			brightness = 255;
 		if (brightness < 0)
@@ -404,7 +424,12 @@ static int lightmap_surface_eligible(
 {
 	return surface->lightmap_samples && surface->lightmap_width > 0 &&
 		surface->lightmap_height > 0 && surface->lightmap_width <= 32 &&
-		surface->lightmap_height <= 32 && !surface->lightmap_dynamic;
+		surface->lightmap_height <= 32 &&
+		(!surface->lightmap_dynamic
+		#ifdef PS2_GS_DYNAMIC_LIGHTMAPS
+		 || surface->lightmap_surface
+		#endif
+		);
 }
 
 #ifdef PS2_GS_LIGHTMAP_CACHE
@@ -428,7 +453,8 @@ static uint32 lightmap_cache_touch(
 		gs_lightmap_slot_t *slot = &lightmap_cache[i];
 		if (slot->key == surface->lightmap_samples)
 		{
-			if (slot->width == surface->lightmap_width &&
+			if (!surface->lightmap_dynamic &&
+				slot->width == surface->lightmap_width &&
 				slot->height == surface->lightmap_height &&
 				slot->ambient_light == surface->ambient_light &&
 				!memcmp(slot->scales, surface->lightmap_scales,
@@ -717,6 +743,7 @@ void PS2_GS_WorldBatchAdd(int texture_slot, const void *texture_key,
 	const unsigned char *lightmap_samples,
 	const unsigned char *lightmap_styles, const int *lightmap_scales,
 	int ambient_light, int lightmap_dynamic,
+	msurface_t *lightmap_surface,
 	const ps2_gs_screen_vertex_t *vertices, int vertex_count)
 {
 	gs_world_batch_surface_t *surface;
@@ -741,6 +768,7 @@ void PS2_GS_WorldBatchAdd(int texture_slot, const void *texture_key,
 		sizeof(surface->lightmap_scales));
 	surface->ambient_light = ambient_light;
 	surface->lightmap_dynamic = lightmap_dynamic;
+	surface->lightmap_surface = lightmap_surface;
 	if (lightmap_samples && lightmap_width > 0 && lightmap_height > 0)
 	{
 		texture_stats.lightmap_surfaces++;
@@ -759,6 +787,7 @@ void PS2_GS_WorldBatchAdd(int texture_slot, const void *texture_key,
 	const unsigned char *lightmap_samples,
 	const unsigned char *lightmap_styles, const int *lightmap_scales,
 	int ambient_light, int lightmap_dynamic,
+	msurface_t *lightmap_surface,
 	const ps2_gs_screen_vertex_t *vertices, int vertex_count)
 {
 	(void)texture_slot; (void)texture_key; (void)texture_width;
@@ -766,6 +795,7 @@ void PS2_GS_WorldBatchAdd(int texture_slot, const void *texture_key,
 	(void)lightmap_width; (void)lightmap_height; (void)lightmap_samples;
 	(void)lightmap_styles; (void)lightmap_scales; (void)ambient_light;
 	(void)lightmap_dynamic;
+	(void)lightmap_surface;
 	(void)vertex_count;
 }
 #endif

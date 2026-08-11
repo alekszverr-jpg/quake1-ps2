@@ -69,7 +69,8 @@ corrected; PAL and 480p remain to be validated.
 - [x] Blend static lightmaps across every eligible surface in the bounded
   direct-world batch.
 - [x] Cache static lightmaps persistently in a VRAM-safe eight-slot LRU cache.
-- [ ] Upload and blend dynamic lightmaps.
+- [x] Rebuild, upload, and blend dynamic lightmaps through the bounded GS
+  lightmap cache without disturbing static cache hits.
 - [ ] Port sky, turbulent water, alias models, sprites, particles, and the
   view model, retaining the software path until feature parity is reached.
 - [ ] Compare image correctness and frame timings in PCSX2 and on real PS2
@@ -79,9 +80,10 @@ The current v0.5.0 hybrid keeps software rendering as its correctness base,
 presents the 8-bit framebuffer through a palette-indexed GS texture, and can
 then draw a bounded set of visible BSP surfaces directly through GIF using
 resident PSMT8 textures, cached static lightmaps, and hardware depth testing.
-Dynamic lightmaps, VU1 transformation, and direct GS rendering of alias models
-remain before the hardware renderer can replace the corresponding software
-passes. Until then, changed
+Static and dynamic lightmaps now share the experimental GS world path. VU1
+transformation and direct GS rendering of alias models remain before the
+hardware renderer can replace the corresponding software passes. Until then,
+changed
 software view-model pixels are captured into a transparent PSMCT32 layer and
 composited after the direct world batch.
 

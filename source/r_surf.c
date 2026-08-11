@@ -58,9 +58,8 @@ unsigned		blocklights[18*18];
 R_AddDynamicLights
 ===============
 */
-void R_AddDynamicLights (void)
+void R_AddDynamicSurfaceLights (msurface_t *surf, unsigned *light_values)
 {
-	msurface_t *surf;
 	int			lnum;
 	int			sd, td;
 	float		dist, rad, minlight;
@@ -70,7 +69,6 @@ void R_AddDynamicLights (void)
 	int			smax, tmax;
 	mtexinfo_t	*tex;
 
-	surf = r_drawsurf.surf;
 	smax = (surf->extents[0]>>4)+1;
 	tmax = (surf->extents[1]>>4)+1;
 	tex = surf->texinfo;
@@ -122,21 +120,26 @@ void R_AddDynamicLights (void)
 					temp = (rad - dist)*256;
 					i = t*smax + s;
 					if (!cl_dlights[lnum].dark)
-						blocklights[i] += temp;
+						light_values[i] += temp;
 					else
 					{
-						if (blocklights[i] > temp)
-							blocklights[i] -= temp;
+						if (light_values[i] > temp)
+							light_values[i] -= temp;
 						else
-							blocklights[i] = 0;
+							light_values[i] = 0;
 					}
 				}
 #else
-					blocklights[t*smax + s] += (rad - dist)*256;
+					light_values[t*smax + s] += (rad - dist)*256;
 #endif
 			}
 		}
 	}
+}
+
+void R_AddDynamicLights (void)
+{
+	R_AddDynamicSurfaceLights (r_drawsurf.surf, blocklights);
 }
 
 /*

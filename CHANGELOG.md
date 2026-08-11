@@ -40,6 +40,9 @@ and the project follows [Semantic Versioning](https://semver.org/).
   every eligible static surface in the bounded GS world batch.
 - Added an optional eight-slot persistent GS lightmap cache with LRU
   replacement, lightstyle-aware invalidation, and `LC` hit/upload diagnostics.
+- Added `--gs-dynamic-lightmaps`, which rebuilds dynamically lit BSP surfaces
+  from Quake's current dlight contributions and uploads them through the
+  bounded GS lightmap cache while preserving static cache hits.
 
 ### Changed
 
@@ -81,13 +84,15 @@ and the project follows [Semantic Versioning](https://semver.org/).
 - Confirmed the persistent cache eliminates repeat uploads after warm-up in
   stable scenes (`LC 2/0/8` and `LC 4/0/8`). Limiting the cache to eight slots
   also removes the VRAM corruption seen with the original 32-slot experiment.
+- Confirmed dynamic GS lightmaps render without new geometry, texture,
+  view-model, HUD, or stability regressions during an initial gameplay test.
 
 ### Known issues
 
 - The view model is protected by a transparent software-capture overlay; its
   geometry and texture are not submitted directly through the GS path yet.
-- The bounded direct-world batch now caches validated static lightmaps in
-  eight safe VRAM slots; dynamic lightmaps have not been ported yet.
+- Dynamic lightmaps are available only in the opt-in experimental GS profile;
+  the renderer still relies on software passes for unsupported scene classes.
 
 ## [0.4.3] - 2026-08-09
 

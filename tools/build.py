@@ -181,6 +181,11 @@ def parse_args() -> argparse.Namespace:
         help="cache and blend static lightmaps for the GS world batch",
     )
     parser.add_argument(
+        "--gs-dynamic-lightmaps",
+        action="store_true",
+        help="rebuild dynamic GS lightmaps while retaining the static cache",
+    )
+    parser.add_argument(
         "--jobs",
         type=int,
         default=max(1, os.cpu_count() or 1),
@@ -263,6 +268,8 @@ def main() -> int:
         build_profile = f"{build_profile}-lightmap-batch"
     if args.gs_lightmap_cache:
         build_profile = f"{build_profile}-lightmap-cache"
+    if args.gs_dynamic_lightmaps:
+        build_profile = f"{build_profile}-dynamic-lightmaps"
     if args.span_block != 16:
         build_profile = f"{build_profile}-span{args.span_block}"
     build_dir = ROOT / "build" / build_profile
@@ -356,6 +363,10 @@ def main() -> int:
                 "--gs-lightmap-cache cannot be combined with another lightmap profile"
             )
         common_flags.append("-DPS2_GS_LIGHTMAP_CACHE")
+    if args.gs_dynamic_lightmaps:
+        if not args.gs_lightmap_cache:
+            raise ValueError("--gs-dynamic-lightmaps requires --gs-lightmap-cache")
+        common_flags.append("-DPS2_GS_DYNAMIC_LIGHTMAPS")
 
     compile_jobs: list[tuple[Path, Path]] = []
     for index, source in enumerate(sources):

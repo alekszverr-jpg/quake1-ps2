@@ -8,6 +8,8 @@
 #ifndef PS2_GS_TEXTURE_H
 #define PS2_GS_TEXTURE_H
 
+typedef struct msurface_s msurface_t;
+
 typedef struct ps2_gs_texture_stats_s
 {
 	int touches;
@@ -56,6 +58,7 @@ void PS2_GS_WorldBatchAdd(int texture_slot, const void *texture_key,
 	const unsigned char *lightmap_samples,
 	const unsigned char *lightmap_styles, const int *lightmap_scales,
 	int ambient_light, int lightmap_dynamic,
+	msurface_t *lightmap_surface,
 	const ps2_gs_screen_vertex_t *vertices, int vertex_count);
 
 #endif

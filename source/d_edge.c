@@ -134,6 +134,7 @@ static void PS2_GS_ConsiderWorldSurface(surf_t *draw_surface,
 		lightmap_width, lightmap_height, surface->samples,
 		surface->styles, lightmap_scales, r_refdef.ambientlight,
 		surface->dlightframe == r_framecount,
+		surface,
 		vertices, poly->numverts);
 	#else
 	PS2_GS_WorldProbeConsider(texture_slot, texture, texture->width,
