@@ -11,9 +11,9 @@
 #include <kernel.h>
 #include <dma.h>
 #include <graph.h>
+#include <gs_gp.h>
 #ifdef PS2_EXPERIMENTAL_GS
 #include <graph_vram.h>
-#include <gs_gp.h>
 #include <gs_psm.h>
 #ifdef PS2_GS_TEXTURE_TRANSFER_TAIL
 #include <dma_tags.h>
