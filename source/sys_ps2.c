@@ -390,8 +390,24 @@ int main (int argc, char **argv)
 */
 	inithandle();
 	
+	/* The immutable Software-colour replay pool lives in the executable BSS.
+	 * Keep the total EE memory budget unchanged: reserving the same 512 KiB
+	 * here prevents the 24 MiB Quake heap from crowding the loader/runtime at
+	 * startup. A82-A84 grew BSS without compensating this allocation and
+	 * returned to the PS2 Browser before Host_Init could become visible. */
+	#ifdef PS2_GS_SOFTWARE_COLOR_DEFER
+	parms.memsize = 24*1024*1024 - 512*1024;
+	#else
 	parms.memsize = 24*1024*1024;
+	#endif
+	#ifdef PS2_GS_VIEWMODEL_HEAP_RESERVE
+	/* Full-frame weapon capture moved storage into BSS. Return that budget
+	 * from Quake's arena so the larger executable still fits in EE RAM. */
+	parms.memsize -= PS2_GS_VIEWMODEL_HEAP_RESERVE;
+	#endif
 	parms.membase = malloc (parms.memsize);
+	if (!parms.membase)
+		Sys_Error("Cannot allocate Quake arena (%i bytes)", parms.memsize);
 	parms.basedir = (char *)base_path;
 
 	COM_InitArgv (argc, argv);

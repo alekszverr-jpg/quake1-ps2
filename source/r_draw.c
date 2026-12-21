@@ -385,6 +385,22 @@ R_RenderFace
 */
 void R_RenderFace (msurface_t *fa, int clipflags)
 {
+#ifdef PS2_NATIVE_BRUSH_POLYGONS
+	if (r_world_inventory_only) return;
+#endif
+#ifdef PS2_WORLD_SCAN_BYPASS
+	if (r_world_native_attempt && currententity == &cl_entities[0])
+	{
+#ifdef PS2_GS_WARP_NATIVE
+		if (r_native_warp_view) {
+			R_WarpRecord(fa, clipflags);
+			return;
+		}
+#endif
+		D_PS2_CaptureWorldFace(fa);
+		return;
+	}
+#endif
 	int			i, lindex;
 	unsigned	mask;
 	mplane_t	*pplane;
@@ -696,6 +712,9 @@ void R_RenderBmodelFace (bedge_t *pedges, msurface_t *psurf)
 R_RenderPoly
 ================
 */
+#ifdef PS2_A315B
+#include "ps2_inverse_depth.h"
+#endif
 void R_RenderPoly (msurface_t *fa, int clipflags)
 {
 	int			i, lindex, lnumverts, s_axis, t_axis;
@@ -703,6 +722,9 @@ void R_RenderPoly (msurface_t *fa, int clipflags)
 	unsigned	mask;
 	vec3_t		local, transformed;
 	clipplane_t	*pclip;
+	#ifdef PS2_GS_DIRECT_POLY_WORLD
+	clipplane_t	nearclip;
+	#endif
 	medge_t		*pedges;
 	mplane_t	*pplane;
 	mvertex_t	verts[2][100];	//FIXME: do real number
@@ -726,6 +748,19 @@ void R_RenderPoly (msurface_t *fa, int clipflags)
 			pclip = &view_clipplanes[i];
 		}
 	}
+
+	#ifdef PS2_GS_DIRECT_POLY_WORLD
+	/* The original polygon driver clamps projected vertices to NEAR_CLIP.
+	 * That is harmless for its unused span stub, but turns a face crossing the
+	 * eye plane into a giant GS polygon. Clip in model space first; vpn/modelorg
+	 * already contain the current brush-model rotation. */
+	VectorCopy (vpn, nearclip.normal);
+	nearclip.dist = DotProduct (modelorg, vpn) + NEAR_CLIP;
+	nearclip.next = pclip;
+	nearclip.leftedge = false;
+	nearclip.rightedge = false;
+	pclip = &nearclip;
+	#endif
 
 // reconstruct the polygon
 // FIXME: these should be precalculated and loaded off disk
@@ -752,6 +787,17 @@ void R_RenderPoly (msurface_t *fa, int clipflags)
 // clip the polygon, done if not visible
 	while (pclip)
 	{
+#ifdef PS2_A319B
+		/* A vertex exactly on the plane can generate extra intersections
+		 * in the original loop. Only bypass strictly interior polygons. */
+		for (i = 0; i < lnumverts; ++i)
+			if (!(DotProduct(verts[vertpage][i].position, pclip->normal) - pclip->dist > 0))
+				break;
+		if (i == lnumverts && lnumverts >= 3) {
+			pclip = pclip->next;
+			continue;
+		}
+#endif
 		lastvert = lnumverts - 1;
 		lastdist = DotProduct (verts[vertpage][lastvert].position,
 							   pclip->normal) - pclip->dist;
@@ -835,7 +881,11 @@ void R_RenderPoly (msurface_t *fa, int clipflags)
 		if (transformed[2] < NEAR_CLIP)
 			transformed[2] = NEAR_CLIP;
 
+#ifdef PS2_A315B
+		lzi = PS2_InverseDepth(transformed[2]);
+#else
 		lzi = 1.0 / transformed[2];
+#endif
 
 		if (lzi > r_nearzi)	// for mipmap finding
 			r_nearzi = lzi;
@@ -860,6 +910,7 @@ void R_RenderPoly (msurface_t *fa, int clipflags)
 		pverts[i].zi = lzi;
 		pverts[i].s = verts[vertpage][i].position[s_axis];
 		pverts[i].t = verts[vertpage][i].position[t_axis];
+		VectorCopy (verts[vertpage][i].position, pverts[i].position);
 	}
 
 // build the polygon descriptor, including fa, r_nearzi, and u, v, s, t, and z
@@ -897,8 +948,14 @@ void R_ZDrawSubmodelPolys (model_t *pmodel)
 		dot = DotProduct (modelorg, pplane->normal) - pplane->dist;
 
 	// draw the polygon
+#ifdef PS2_A315B
+		/* (float)0.01 rounds down, so strict comparison is unchanged. */
+		if ((psurf->flags & SURF_PLANEBACK) ? dot < -(float)BACKFACE_EPSILON
+		                                  : dot > (float)BACKFACE_EPSILON)
+#else
 		if (((psurf->flags & SURF_PLANEBACK) && (dot < -BACKFACE_EPSILON)) ||
 			(!(psurf->flags & SURF_PLANEBACK) && (dot > BACKFACE_EPSILON)))
+#endif
 		{
 		// FIXME: use bounding-box-based frustum clipping info?
 			R_RenderPoly (psurf, 15);

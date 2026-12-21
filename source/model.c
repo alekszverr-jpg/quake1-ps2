@@ -24,6 +24,9 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 
 #include "quakedef.h"
 
+#ifdef PS2_SCENE_BENCH
+#include "ps2_scene_bench.h"
+#endif
 #ifdef PS2_EXPERIMENTAL_GS
 #include "ps2_gs_mesh.h"
 #include "ps2_gs_texture.h"
@@ -174,6 +177,10 @@ void Mod_ClearAll (void)
 	int		i;
 	model_t	*mod;
 
+#ifdef PS2_SCENE_BENCH
+	PS2_SceneLightmapCacheReset();
+	PS2_SceneTextureCacheReset();
+#endif
 
 	for (i=0 , mod=mod_known ; i<mod_numknown ; i++, mod++) {
 		mod->needload = NL_UNREFERENCED;
@@ -783,6 +790,9 @@ void Mod_LoadFaces (lump_t *l)
 
 	loadmodel->surfaces = out;
 	loadmodel->numsurfaces = count;
+	#ifdef PS2_EXPERIMENTAL_GS
+	PS2_GS_MeshBegin(loadmodel);
+	#endif
 
 	for ( surfnum=0 ; surfnum<count ; surfnum++, in++, out++)
 	{
@@ -834,6 +844,9 @@ void Mod_LoadFaces (lump_t *l)
 			continue;
 		}
 	}
+	#ifdef PS2_EXPERIMENTAL_GS
+	PS2_GS_MeshEnd();
+	#endif
 }
 
 

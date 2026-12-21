@@ -132,6 +132,13 @@ void D_SetupFrame (void)
 		screenwidth = WARP_WIDTH;
 	else
 		screenwidth = vid.rowbytes;
+#ifdef PS2_GS_WARP_NATIVE
+	/* R_ViewChanged builds the table before the native decision. A retry
+	 * can also switch buffers without changing the viewport. */
+	if (vid.height > 1 && d_scantable[1] != screenwidth)
+		for (i = 0; i < vid.height; ++i)
+			d_scantable[i] = i * screenwidth;
+#endif
 
 	d_roverwrapped = false;
 	d_initial_rover = sc_rover;

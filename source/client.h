@@ -305,6 +305,9 @@ void CL_NextDemo (void);
 
 #define			MAX_VISEDICTS	256
 extern	int				cl_numvisedicts;
+#ifdef PS2_SCENE_BENCH
+extern int cl_scene_base_visedicts;
+#endif
 extern	entity_t		*cl_visedicts[MAX_VISEDICTS];
 
 //
@@ -348,6 +351,9 @@ void CL_Stop_f (void);
 void CL_Record_f (void);
 void CL_PlayDemo_f (void);
 void CL_TimeDemo_f (void);
+#ifdef PS2_DEMO1_BENCHMARK
+qboolean CL_PS2_DrawBenchmarkResults(void);
+#endif
 
 //
 // cl_parse.c

@@ -1,3 +1,4 @@
+#include "ps2_world_lazy.h"
 /*
 Copyright (C) 1996-1997 Id Software, Inc.
 
@@ -24,6 +25,12 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 #include "quakedef.h"
 #include "r_local.h"
 #include "d_local.h"
+#ifdef PS2_GS_WARP
+#include "ps2_warp.h"
+#endif
+#ifdef PS2_WORLD_DEPTH_PROFILE
+#include "ps2_frame_profile.h"
+#endif
 
 unsigned char	*r_turb_pbase, *r_turb_pdest;
 fixed16_t		r_turb_s, r_turb_t, r_turb_sstep, r_turb_tstep;
@@ -32,6 +39,26 @@ int				r_turb_spancount;
 
 void D_DrawTurbulent8Span (void);
 
+#ifdef PS2_GS_WARP_NATIVE
+void D_FinishNativeWarp(int native)
+{
+	const vrect_t *source = &r_refdef.vrect;
+	byte *pixels = PS2_GS_WarpBuffer();
+	const int *sine = intsintable + ((int)(cl.time * SPEED) & (CYCLE - 1));
+	if (!PS2_GS_WarpQueue(scr_vrect.x, scr_vrect.y, scr_vrect.width, scr_vrect.height,
+		source->x, source->y, source->width, source->height, sine, AMP2 * 2))
+		Sys_Error("Underwater view exceeded the GS warp bounds");
+	if (native)
+		PS2_GS_WarpUseNativeScene();
+	else
+		for (int y = source->y; y < source->y + source->height; ++y)
+			memcpy(pixels + y * WARP_WIDTH + source->x,
+				vid.buffer + y * vid.rowbytes + source->x, source->width);
+	for (int y = 0; y < scr_vrect.height; ++y)
+		memset(vid.buffer + (scr_vrect.y + y) * vid.rowbytes + scr_vrect.x,
+			255, scr_vrect.width);
+}
+#endif
 
 /*
 =============
@@ -55,6 +82,19 @@ void D_WarpScreen (void)
 
 	w = r_refdef.vrect.width;
 	h = r_refdef.vrect.height;
+	turb = intsintable + ((int)(cl.time*SPEED)&(CYCLE-1));
+#ifdef PS2_GS_WARP
+	if (d_viewbuffer == PS2_GS_WarpBuffer() && screenwidth == WARP_WIDTH &&
+		PS2_GS_WarpQueue(scr_vrect.x, scr_vrect.y, scr_vrect.width, scr_vrect.height,
+			r_refdef.vrect.x, r_refdef.vrect.y, w, h, turb, AMP2 * 2))
+	{
+		/* Preserve the 2D screen writers that run after the warp stage. */
+		for (v = 0; v < scr_vrect.height; ++v)
+			memset(vid.buffer + (scr_vrect.y + v) * vid.rowbytes + scr_vrect.x,
+				255, scr_vrect.width);
+		return;
+	}
+#endif
 
 	wratio = w / (float)scr_vrect.width;
 	hratio = h / (float)scr_vrect.height;
@@ -71,7 +111,6 @@ void D_WarpScreen (void)
 				(int)((float)u * wratio * w / (w + AMP2 * 2));
 	}
 
-	turb = intsintable + ((int)(cl.time*SPEED)&(CYCLE-1));
 	dest = vid.buffer + scr_vrect.y * vid.rowbytes + scr_vrect.x;
 
 	for (v=0 ; v<scr_vrect.height ; v++, dest += vid.rowbytes)
@@ -274,6 +313,9 @@ void D_DrawSpans8 (espan_t *pspan)
 	float			sdivz, tdivz, zi, z, du, dv, spancountminus1;
 	float			sdivzblockstepu, tdivzblockstepu, ziblockstepu;
 
+#ifdef PS2_GS_LAZY_SKIP_PROJECT
+	int pending_coordinates = 0;
+#endif
 	sstep = 0;	// keep compiler happy
 	tstep = 0;	// ditto
 
@@ -289,6 +331,9 @@ void D_DrawSpans8 (espan_t *pspan)
 				(screenwidth * pspan->v) + pspan->u);
 
 		count = pspan->count;
+#ifdef PS2_GS_LAZY_SKIP_PROJECT
+		pending_coordinates = 0;
+#endif
 
 	// calculate the initial s/z, t/z, 1/z, s, and t and clamp
 		du = (float)pspan->u;
@@ -320,6 +365,35 @@ void D_DrawSpans8 (espan_t *pspan)
 				spancount = count;
 
 			count -= spancount;
+#ifdef PS2_GS_LAZY_SKIP_PROJECT
+			if (PS2_LazyBlock(pdest - (unsigned char *)d_viewbuffer, spancount))
+			{
+				/* Preserve each original floating-point addition: multiplying by
+				 * the number of skipped blocks would change boundary rounding. */
+				if (count)
+				{
+					sdivz += sdivzblockstepu;
+					tdivz += tdivzblockstepu;
+					zi += ziblockstepu;
+				}
+				pdest += spancount;
+				pending_coordinates = 1;
+				continue;
+			}
+			if (pending_coordinates)
+			{
+				/* Reconstruct the preceding block's endpoint exactly, including
+				 * its minimum clamp (different from the initial span clamp). */
+				z = (float)0x10000 / zi;
+				s = (int)(sdivz * z) + sadjust;
+				if (s > bbextents) s = bbextents;
+				else if (s < PS2_SPAN_BLOCK) s = PS2_SPAN_BLOCK;
+				t = (int)(tdivz * z) + tadjust;
+				if (t > bbextentt) t = bbextentt;
+				else if (t < PS2_SPAN_BLOCK) t = PS2_SPAN_BLOCK;
+				pending_coordinates = 0;
+			}
+#endif
 
 			if (count)
 			{
@@ -379,6 +453,38 @@ void D_DrawSpans8 (espan_t *pspan)
 				}
 			}
 
+#if defined(PS2_GS_WORLD_LAZY_COLOR) && !defined(PS2_GS_LAZY_SKIP_PROJECT)
+            if (PS2_LazyBlock(pdest - (unsigned char *)d_viewbuffer, spancount))
+                pdest += spancount;
+            else
+#endif
+
+#if defined(PS2_GS_LAZY_EDGE4) && !defined(PS2_GS_LAZY_FULL_ONLY)
+			if (ps2_lazy_raster)
+			{
+				unsigned bits = PS2_LazyBits(pdest - (unsigned char *)d_viewbuffer, spancount);
+				while (bits)
+				{
+					int lead = __builtin_ctz(bits);
+					int skip;
+					bits >>= lead;
+					spancount -= lead;
+					while (lead-- > 0)
+					{
+						*pdest++ = *(pbase + (s >> 16) + (t >> 16) * cachewidth);
+						s += sstep; t += tstep;
+					}
+					skip = __builtin_ctz(~bits);
+					/* At most 16 bits are set, so ctz never receives zero. */
+					pdest += skip; s += sstep * skip; t += tstep * skip;
+					spancount -= skip; bits >>= skip;
+#ifdef PS2_LAZY_PROFILE
+					ps2_lp_count[LP_PIXELS] += skip;
+#endif
+				}
+			}
+			if (spancount > 0)
+#endif
 			do
 			{
 				*pdest++ = *(pbase + (s >> 16) + (t >> 16) * cachewidth);
@@ -404,8 +510,80 @@ void D_DrawSpans8 (espan_t *pspan)
 D_DrawZSpans
 =============
 */
+#ifdef PS2_WORLD_DEPTH_DEFER
+#ifndef PS2_DEPTH_JOURNAL_CAPACITY
+#define PS2_DEPTH_JOURNAL_CAPACITY 8192
+#endif
+typedef struct {
+	unsigned short u, v, count, pad;
+	float zu, zv, zo;
+} depth_journal_span_t;
+static depth_journal_span_t depth_journal[PS2_DEPTH_JOURNAL_CAPACITY];
+static int depth_journal_count, depth_journal_active;
+int ps2_depth_defer_status; /* 0 off, 1 pending, 2 discarded, 3 replayed, 4 full */
+
+void D_PS2_DepthBegin(int enabled)
+{
+	depth_journal_count = 0;
+	depth_journal_active = enabled;
+	ps2_depth_defer_status = enabled ? 1 : 0;
+}
+
+void D_PS2_DepthResolve(int accepted)
+{
+	int i;
+	float zu = d_zistepu, zv = d_zistepv, zo = d_ziorigin;
+	if (!depth_journal_active) return;
+	depth_journal_active = 0;
+	if (!accepted)
+	{
+		for (i = 0; i < depth_journal_count; ++i)
+		{
+			depth_journal_span_t *r = &depth_journal[i];
+			espan_t span;
+			span.u = r->u; span.v = r->v; span.count = r->count; span.pnext = NULL;
+			d_zistepu = r->zu; d_zistepv = r->zv; d_ziorigin = r->zo;
+			D_DrawZSpans(&span);
+		}
+	}
+	d_zistepu = zu; d_zistepv = zv; d_ziorigin = zo;
+	depth_journal_count = 0;
+	ps2_depth_defer_status = accepted ? 2 : 3;
+}
+
+static int D_PS2_DepthQueue(espan_t **remaining)
+{
+	espan_t *span;
+	for (span = *remaining; span; span = span->pnext)
+	{
+		depth_journal_span_t *r;
+		if (depth_journal_count >= PS2_DEPTH_JOURNAL_CAPACITY ||
+			span->u < 0 || span->u > 65535 || span->v < 0 || span->v > 65535 ||
+			span->count <= 0 || span->count > 65535)
+		{
+			/* Earlier entries may include a prefix of this very list. Restore
+			 * them once, then raster only its uncopied suffix with original planes. */
+			D_PS2_DepthResolve(0);
+			ps2_depth_defer_status = 4;
+			*remaining = span;
+			return 0;
+		}
+		r = &depth_journal[depth_journal_count++];
+		r->u = span->u; r->v = span->v; r->count = span->count;
+		r->zu = d_zistepu; r->zv = d_zistepv; r->zo = d_ziorigin;
+	}
+	return 1;
+}
+#endif
+
 void D_DrawZSpans (espan_t *pspan)
 {
+	#ifdef PS2_WORLD_DEPTH_DEFER
+	if (depth_journal_active && D_PS2_DepthQueue(&pspan)) return;
+	#endif
+	#ifdef PS2_WORLD_DEPTH_PROFILE
+	ps2_depth_current[0]++;
+	#endif
 	int				count, doublecount, izistep;
 	int				izi;
 	short			*pdest;
@@ -427,6 +605,10 @@ void D_DrawZSpans (espan_t *pspan)
 		pdest = d_pzbuffer + (d_zwidth * pspan->v) + pspan->u;
 
 		count = pspan->count;
+		#ifdef PS2_WORLD_DEPTH_PROFILE
+		ps2_depth_current[1]++;
+		ps2_depth_current[2] += count;
+		#endif
 
 	// calculate the initial 1/z
 		du = (float)pspan->u;

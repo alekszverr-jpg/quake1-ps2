@@ -1,3 +1,4 @@
+#include "ps2_world_lazy.h"
 /*
 Copyright (C) 1996-1997 Id Software, Inc.
 
@@ -167,6 +168,7 @@ void D_SpriteDrawSpans (sspan_t *pspan)
 					{
 						*pz = izi >> 16;
 						*pdest = btemp;
+                        PS2_LazyForeground(pdest - (byte *)d_viewbuffer);
 					}
 				}
 

@@ -21,12 +21,56 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 
 #include "quakedef.h"
 #include "r_local.h"
+#include "d_local.h"
+#ifdef PS2_GS_SPRITE_DIRECT
+#include "ps2_gs_texture.h"
+#endif
 
 static int				clip_current;
 static vec5_t			clip_verts[2][MAXWORKINGVERTS];
 static int				sprite_width, sprite_height;
 
 spritedesc_t			r_spritedesc;
+
+#ifdef PS2_GS_SPRITE_DIRECT
+static int R_GSSpritePointVisible(const emitpoint_t *vertices,
+	int a, int b, int c)
+{
+	float divisor = (float)(a + b + c);
+	float x = (vertices[0].u * a + vertices[1].u * b +
+		vertices[2].u * c) / divisor;
+	float y = (vertices[0].v * a + vertices[1].v * b +
+		vertices[2].v * c) / divisor;
+	float zi = (vertices[0].zi * a + vertices[1].zi * b +
+		vertices[2].zi * c) / divisor;
+	int ix = (int)x;
+	int iy = (int)y;
+	if (ix < 0 || iy < 0 || ix >= (int)d_zwidth || iy >= vid.height)
+		return 0;
+	return (int)(zi * 32768.0f) >= d_pzbuffer[iy * d_zwidth + ix];
+}
+
+static int R_GSSpriteVisible(const emitpoint_t *vertices, int count)
+{
+	int i;
+	for (i = 1; i < count - 1; ++i)
+	{
+		emitpoint_t triangle[3] = {vertices[0], vertices[i], vertices[i + 1]};
+		/* Direct-world submission is deliberately bounded.  Only replace the
+		 * software sprite when representative points across every triangle
+		 * agree that it is fully visible in Quake's complete Z buffer. */
+		if (!R_GSSpritePointVisible(triangle, 1, 0, 0) ||
+			!R_GSSpritePointVisible(triangle, 0, 1, 0) ||
+			!R_GSSpritePointVisible(triangle, 0, 0, 1) ||
+			!R_GSSpritePointVisible(triangle, 1, 1, 0) ||
+			!R_GSSpritePointVisible(triangle, 0, 1, 1) ||
+			!R_GSSpritePointVisible(triangle, 1, 0, 1) ||
+			!R_GSSpritePointVisible(triangle, 1, 1, 1))
+			return 0;
+	}
+	return 1;
+}
+#endif
 	
 
 /*
@@ -224,6 +268,48 @@ void R_SetupAndDrawSprite ()
 // draw it
 	r_spritedesc.nump = nump;
 	r_spritedesc.pverts = outverts;
+#ifdef PS2_GS_SPRITE_DIRECT
+	int gs_owned = 0;
+	if (!r_dowarp
+		#ifdef PS2_GS_SPRITE_DEFER_RASTER
+		&& !r_alias_software_only
+		#endif
+		)
+	{
+		ps2_gs_sprite_vertex_t gsverts[MAXWORKINGVERTS];
+		/* Direct polygon frames deliberately skip Quake's edge/span pass, so the
+		 * Software Z buffer is not authoritative there.  Submit the clipped sprite
+		 * unconditionally and let the shared GS depth buffer perform occlusion.
+		 * Recovery frames retain the conservative Software visibility audit. */
+		if (
+			#ifdef PS2_GS_SPRITE_DEFER_RASTER
+			r_alias_capture_only ||
+			#endif
+			r_drawpolys || R_GSSpriteVisible(outverts, nump))
+		{
+			for (i = 0; i < nump; ++i)
+			{
+				gsverts[i].x = outverts[i].u;
+				gsverts[i].y = outverts[i].v;
+				gsverts[i].s = outverts[i].s;
+				gsverts[i].t = outverts[i].t;
+				gsverts[i].inverse_z = outverts[i].zi;
+			}
+			gs_owned = PS2_GS_SpriteCapture(
+				&r_spritedesc.pspriteframe->pixels[0],
+				sprite_width, sprite_height, gsverts, nump);
+		}
+	}
+	#ifdef PS2_GS_SPRITE_DEFER_RASTER
+	/* The atomic frame check owns failure recovery. Do not raster a failed
+	 * capture suffix into CPU Z before complete original-order entity replay. */
+	if (r_alias_capture_only) return;
+	#endif
+	#ifdef PS2_GS_EXCLUSIVE_OWNERSHIP
+	if (gs_owned)
+		return;
+	#endif
+#endif
 	D_DrawSprite ();
 }
 

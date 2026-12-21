@@ -1,3 +1,4 @@
+#include "ps2_frame_profile.h"
 /*
 Copyright (C) 1996-1997 Id Software, Inc.
 
@@ -21,6 +22,9 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 
 #include "quakedef.h"
 #include "r_local.h"
+#ifdef PS2_EXPERIMENTAL_GS
+#include "ps2_gs_texture.h"
+#endif
 
 #if 0
 // FIXME
@@ -413,7 +417,12 @@ gotposition:
 R_TrailingEdge
 ==============
 */
-void R_TrailingEdge (surf_t *surf, edge_t *edge)
+#ifdef PS2_SPAN_FAST_WALK
+static inline __attribute__((always_inline))
+#else
+static
+#endif
+void R_TrailingEdgeCore (surf_t *surf, edge_t *edge)
 {
 	espan_t			*span;
 	int				iu;
@@ -449,6 +458,11 @@ void R_TrailingEdge (surf_t *surf, edge_t *edge)
 	}
 }
 
+
+void R_TrailingEdge (surf_t *surf, edge_t *edge)
+{
+	R_TrailingEdgeCore(surf, edge);
+}
 
 #if	!id386
 
@@ -585,6 +599,52 @@ gotposition:
 R_GenerateSpans
 ==============
 */
+#ifdef PS2_SPAN_FAST_WALK
+/* Ordinary BSP surfaces are ordered solely by key. Keep their frequent
+ * path small; brush-model intersections retain the original depth ordering. */
+static inline __attribute__((always_inline))
+void R_LeadingEdgeFast (edge_t *edge)
+{
+	surf_t *surf, *surf2;
+	espan_t *span;
+	int iu;
+	if (!edge->surfs[1])
+		return;
+	surf = &surfaces[edge->surfs[1]];
+	if (surf->insubmodel)
+	{
+		R_LeadingEdge(edge);
+		return;
+	}
+	if (++surf->spanstate != 1)
+		return;
+	surf2 = surfaces[1].next;
+	if (surf->key < surf2->key)
+	{
+		iu = edge->u >> 20;
+		if (iu > surf2->last_u)
+		{
+			span = span_p++;
+			span->u = surf2->last_u;
+			span->count = iu - span->u;
+			span->v = current_iv;
+			span->pnext = surf2->spans;
+			surf2->spans = span;
+		}
+		surf->last_u = iu;
+	}
+	else
+	{
+		/* Equal keys keep the already active ordinary surface in front. */
+		do { surf2 = surf2->next; } while (surf->key >= surf2->key);
+	}
+	surf->next = surf2;
+	surf->prev = surf2->prev;
+	surf2->prev->next = surf;
+	surf2->prev = surf;
+}
+#endif
+
 void R_GenerateSpans (void)
 {
 	edge_t			*edge;
@@ -604,13 +664,21 @@ void R_GenerateSpans (void)
 		// it has a left surface, so a surface is going away for this span
 			surf = &surfaces[edge->surfs[0]];
 
+#ifdef PS2_SPAN_FAST_WALK
+			R_TrailingEdgeCore (surf, edge);
+#else
 			R_TrailingEdge (surf, edge);
+#endif
 
 			if (!edge->surfs[1])
 				continue;
 		}
 
+#ifdef PS2_SPAN_FAST_WALK
+		R_LeadingEdgeFast (edge);
+#else
 		R_LeadingEdge (edge);
+#endif
 	}
 
 	R_CleanupSpan ();
@@ -675,12 +743,23 @@ static void R_DrawSurfacesTimed (void)
 }
 #endif
 
+#ifdef PS2_EDGE_WORK_PROFILE
+#define R_InsertNewEdges(...) PS2_EDGE_TIME(EP_INSERT, R_InsertNewEdges(__VA_ARGS__))
+#define R_RemoveEdges(...) PS2_EDGE_TIME(EP_REMOVE, R_RemoveEdges(__VA_ARGS__))
+#define R_StepActiveU(...) PS2_EDGE_TIME(EP_STEP, R_StepActiveU(__VA_ARGS__))
+#define PS2_GENERATE_SPANS() PS2_EDGE_TIME(EP_SPANS, (*pdrawfunc)())
+#else
+#define PS2_GENERATE_SPANS() (*pdrawfunc)()
+#endif
 void R_ScanEdges (void)
 {
 	int		iv, bottom;
 	byte	basespans[MAXSPANS*sizeof(espan_t)+CACHE_SIZE];
 	espan_t	*basespan_p;
 	surf_t	*s;
+#ifdef PS2_SCAN_WORK_PROFILE
+	double ps2_scan_started = Sys_FloatTime();
+#endif
 
 	basespan_p = (espan_t *)
 			((long)(basespans + CACHE_SIZE - 1) & ~(CACHE_SIZE - 1));
@@ -692,8 +771,18 @@ void R_ScanEdges (void)
 	ps2_surface_draw_time = 0.0f;
 	ps2_surface_cache_time = 0.0f;
 	ps2_surface_color_time = 0.0f;
+#ifdef PS2_COLOR_PROFILE
+ memset(ps2_color_parts, 0, sizeof(ps2_color_parts));
+#endif
 	ps2_surface_z_time = 0.0f;
 #endif
+	#ifdef PS2_GS_SOFTWARE_COLOR_DEFER
+	D_PS2_GS_DeferBeginFrame ();
+	#elif defined(PS2_GS_NEAR_COLOR_GUARD)
+	/* A90C keeps one GS candidate batch for the whole edge frame without
+	 * coupling that lifetime to the discarded Software-colour defer path. */
+	PS2_GS_TextureCacheBeginFrame ();
+	#endif
 
 // clear active edges to just the background edges around the whole screen
 // FIXME: most of this only needs to be set up once
@@ -740,14 +829,20 @@ void R_ScanEdges (void)
 			R_InsertNewEdges (newedges[iv], edge_head.next);
 		}
 
-		(*pdrawfunc) ();
+		PS2_GENERATE_SPANS ();
 
 	// flush the span list if we can't be sure we have enough spans left for
 	// the next scan
 		if (span_p >= max_span_p)
 		{
 			VID_UnlockBuffer ();
+#ifdef PS2_SCAN_WORK_PROFILE
+			{ double ps2_audio_started = Sys_FloatTime();
 			S_ExtraUpdate ();	// don't let sound get messed up if going slow
+			ps2_scan_audio_time += Sys_FloatTime() - ps2_audio_started; }
+#else
+			S_ExtraUpdate ();	// don't let sound get messed up if going slow
+#endif
 			VID_LockBuffer ();
 		
 			if (r_drawculledpolys)
@@ -788,7 +883,7 @@ void R_ScanEdges (void)
 	if (newedges[iv])
 		R_InsertNewEdges (newedges[iv], edge_head.next);
 
-	(*pdrawfunc) ();
+	PS2_GENERATE_SPANS ();
 
 // draw whatever's left in the span list
 	if (r_drawculledpolys)
@@ -801,6 +896,15 @@ void R_ScanEdges (void)
 		D_DrawSurfaces ();
 	#endif
 	}
+	#ifdef PS2_GS_SOFTWARE_COLOR_DEFER
+	D_PS2_GS_DeferEndFrame ();
+	#endif
+#ifdef PS2_SCAN_WORK_PROFILE
+	/* Include edge setup, row walking, span-list flush/reset and stepping;
+	 * exclude surface drawing and the measured in-scan audio callback. */
+	ps2_scan_edges_time = Sys_FloatTime() - ps2_scan_started -
+		ps2_surface_draw_time - ps2_scan_audio_time;
+#endif
 }
 
 

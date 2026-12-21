@@ -1,0 +1,21 @@
+"""Build both A272F scene benchmark resolutions."""
+from pathlib import Path
+import hashlib
+import shlex
+import shutil
+import subprocess
+import sys
+
+ROOT = Path(__file__).resolve().parents[1]
+parent = shlex.split((ROOT / 'build/a272f-gameplay-command.txt').read_text())
+for width in (640, 320):
+    args = [sys.executable, *parent[1:], '--scene-bench']
+    args[args.index('--internal-width') + 1] = str(width)
+    name = f'a274h-scene-{width}'
+    (ROOT / f'build/{name}-command.txt').write_text(shlex.join(args))
+    log_path = ROOT / f'build/{name}-build.log'
+    with log_path.open('w') as log:
+        subprocess.run(args, cwd=ROOT, stdout=log, stderr=subprocess.STDOUT, check=True)
+    artifact = ROOT / f'quake-{name}.elf'
+    shutil.copyfile(ROOT / f'build/ntsc-gs-a274h-{width}-cache-local-unroll4/quake-packed.elf', artifact)
+    print(f'{artifact} {hashlib.sha256(artifact.read_bytes()).hexdigest().upper()}', flush=True)

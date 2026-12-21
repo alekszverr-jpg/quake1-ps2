@@ -159,9 +159,43 @@ void R_DrawSolidClippedSubmodelPolygons (model_t *pmodel);
 void R_AddPolygonEdges (emitpoint_t *pverts, int numverts, int miplevel);
 surf_t *R_GetSurf (void);
 void R_AliasDrawModel (alight_t *plighting);
+#ifdef PS2_GS_VIEWMODEL_PREFLIGHT
+extern int r_viewmodel_capture_only;
+#ifdef PS2_GS_ALIAS_DEFER_RASTER
+extern int r_alias_capture_only, r_alias_software_only, r_alias_defer_status;
+#ifdef PS2_GS_PARTICLE_DEFER_RASTER
+#ifdef PS2_WORLD_DEPTH_DEFER
+void D_PS2_DepthBegin(int enabled);
+void D_PS2_DepthResolve(int accepted);
+#endif
+extern int r_particle_capture_only, r_particle_software_only;
+int R_ParticlesCanDefer(void);
+void R_BeginParticleDefer(int enabled);
+void R_ReplayDeferredParticles(void);
+#endif
+int R_HasActiveParticles(void);
+#endif
+extern int r_viewmodel_software_only;
+extern int r_viewmodel_software_draws;
+#endif
 void R_BeginEdgeFrame (void);
+#ifdef PS2_WORLD_SCAN_BYPASS
+extern int r_world_native_attempt, r_world_scan_status;
+#ifdef PS2_WORLD_COST_PROFILE
+extern double ps2_world_cost_current[2]; /* inventory, world rebuild */
+extern int ps2_world_failure_class;
+#endif
+#ifdef PS2_NATIVE_BRUSH_POLYGONS
+extern int r_world_inventory_only;
+#endif
+void D_PS2_CaptureWorldFace(msurface_t *face);
+#endif
 void R_ScanEdges (void);
 void D_DrawSurfaces (void);
+#ifdef PS2_GS_SOFTWARE_COLOR_DEFER
+void D_PS2_GS_DeferBeginFrame (void);
+void D_PS2_GS_DeferEndFrame (void);
+#endif
 void R_InsertNewEdges (edge_t *edgestoadd, edge_t *edgelist);
 void R_StepActiveU (edge_t *pedge);
 void R_RemoveEdges (edge_t *pedge);
@@ -280,6 +314,19 @@ extern mvertex_t	*r_pcurrentvertbase;
 extern int			r_maxvalidedgeoffset;
 
 void R_AliasClipTriangle (mtriangle_t *ptri);
+#ifdef PS2_GS_ALIAS_PROBE
+#ifdef PS2_GS_ALIAS_REUSE_CULL
+/* Nonzero preserves the existing all-owned test; this face emits no pixels. */
+#define ALIAS_GS_CULLED 2
+#endif
+#ifdef PS2_GS_ALIAS_FUSED_WALK
+extern int r_alias_inline_capture;
+void R_AliasCaptureRasterTriangle(finalvert_t *a, finalvert_t *b,
+	finalvert_t *c, int facesfront);
+#endif
+int R_AliasProbeClippedTriangle(finalvert_t *vertices,
+	mtriangle_t *triangle);
+#endif
 
 extern float	r_time1;
 extern float	dp_time1, dp_time2, db_time1, db_time2, rw_time1, rw_time2;
@@ -288,7 +335,15 @@ extern int		r_frustum_indexes[4*6];
 extern int		r_maxsurfsseen, r_maxedgesseen, r_cnumsurfs;
 extern qboolean	r_surfsonstack;
 extern cshift_t	cshift_water;
-extern qboolean	r_dowarpold, r_viewchanged;
+extern qboolean	r_dowarp, r_dowarpold, r_viewchanged, r_frame_warped;
+#ifdef PS2_GS_WARP_NATIVE
+extern qboolean r_native_warp_view;
+extern qboolean r_native_warp_water_visible;
+int D_WarpWaterVisible(msurface_t *face);
+void R_WarpListReset(void);
+void R_WarpListCapture(void);
+void R_WarpRecord(void *item, int flags);
+#endif
 
 extern mleaf_t	*r_viewleaf, *r_oldviewleaf;
 

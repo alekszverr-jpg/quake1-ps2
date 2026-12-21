@@ -318,7 +318,11 @@ void Con_Print (char *txt)
 			Con_Linefeed ();
 		// mark time for transparent overlay
 			if (con_current >= 0)
+#if defined(PS2_VISUAL_TEST) && !defined(PS2_DEMO2_THROUGHPUT)
+				con_times[con_current % NUM_CON_TIMES] = host_time;
+#else
 				con_times[con_current % NUM_CON_TIMES] = realtime;
+#endif
 		}
 
 		switch (c)
@@ -518,6 +522,11 @@ Con_DrawNotify
 Draws the last few lines of output transparently over the game top
 ================
 */
+#ifdef PS2_A306W
+/* Dry direct frames replace the indexed view. Preserve only notify glyphs. */
+byte ps2_notify_pixels[640 * 8 * NUM_CON_TIMES];
+int ps2_notify_height;
+#endif
 void Con_DrawNotify (void)
 {
 	int		x, v;
@@ -534,7 +543,12 @@ void Con_DrawNotify (void)
 		time = con_times[i % NUM_CON_TIMES];
 		if (time == 0)
 			continue;
+#if defined(PS2_VISUAL_TEST) && !defined(PS2_DEMO2_THROUGHPUT)
+		extern double ps2_visual_notify_time;
+		time = (ps2_visual_notify_time ? ps2_visual_notify_time : host_time) - time;
+#else
 		time = realtime - time;
+#endif
 		if (time > con_notifytime.value)
 			continue;
 		text = con_text + (i % con_totallines)*con_linewidth;
@@ -542,8 +556,22 @@ void Con_DrawNotify (void)
 		clearnotify = 0;
 		scr_copytop = 1;
 
+#ifdef PS2_A306W
+		byte *original = vid.conbuffer;
+		extern int PS2_GS_WorldFrameColourReady(void);
+		extern qboolean r_frame_warped;
+		if (vid.conrowbytes == 640 && vid.width == 640 && !r_frame_warped &&
+			PS2_GS_WorldFrameColourReady()) {
+			vid.conbuffer = ps2_notify_pixels;
+			memset(vid.conbuffer + v * 640, 255, 640 * 8);
+			ps2_notify_height = v + 8;
+		}
+#endif
 		for (x = 0 ; x < con_linewidth ; x++)
 			Draw_Character ( (x+1)<<3, v, text[x]);
+#ifdef PS2_A306W
+		vid.conbuffer = original;
+#endif
 
 		v += 8;
 	}

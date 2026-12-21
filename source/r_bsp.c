@@ -21,6 +21,28 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 
 #include "quakedef.h"
 #include "r_local.h"
+#include "ps2_world_audit.h"
+#include "ps2_visual_test.h"
+#include "ps2_a305p.h"
+
+#ifdef PS2_A307P
+/* Time only top-level world face calls. Never sum nested node timers. */
+static void ProfileWorldFace(msurface_t *face, int flags)
+{
+    ++ap_row[AP_CALLS];
+    if (!r_world_native_attempt) {
+        ++ap_row[AP_SW_CALLS];
+        AP_TIME(AP_SW_FACE, R_RenderFace(face, flags));
+    } else if (face->flags & SURF_DRAWTURB) {
+        ++ap_row[AP_WATER_CALLS];
+        AP_TIME(AP_WATER_FACE, R_RenderFace(face, flags));
+    } else if (face->flags & SURF_DRAWSKY) {
+        AP_TIME(AP_SKY_FACE, R_RenderFace(face, flags));
+    } else {
+        AP_TIME(AP_FACE, R_RenderFace(face, flags));
+    }
+}
+#endif
 
 //
 // current entity info
@@ -38,6 +60,62 @@ float			entity_rotation[3][3];
 vec3_t			r_worldmodelorg;
 
 int				r_currentbkey;
+
+#ifdef PS2_GS_WARP_NATIVE
+/* A negative flags field denotes a leaf. Surviving CPU faces advance the
+ * sort key, so adjust later leaves as well as faces during recovery. */
+static struct { void *item; int key, flags; } warp_list[2048];
+static int warp_count, warp_start, warp_end, warp_valid;
+
+void R_WarpListReset(void)
+{
+	warp_count = warp_valid = 0;
+}
+
+void R_WarpRecord(void *item, int flags)
+{
+	if (!warp_valid) return;
+	if (warp_count == sizeof(warp_list)/sizeof(warp_list[0])) {
+		/* Fall back to the original BSP restart on overflow. */
+		warp_valid = 0;
+		r_native_warp_water_visible = true;
+		return;
+	}
+	warp_list[warp_count].item = item;
+	warp_list[warp_count].key = r_currentkey;
+	warp_list[warp_count++].flags = flags;
+	if (flags >= 0 && !r_native_warp_water_visible &&
+		(((msurface_t *)item)->flags & SURF_DRAWTURB) && D_WarpWaterVisible(item))
+		r_native_warp_water_visible = true;
+}
+
+void R_WarpListCapture(void)
+{
+	if (!warp_valid) return;
+	for (int i = 0; i < warp_count; ++i) {
+		if (warp_list[i].flags < 0) continue;
+		msurface_t *face = warp_list[i].item;
+		/* Only water proven outside the frustum can reach this point. */
+		if (!(face->flags & SURF_DRAWTURB)) D_PS2_CaptureWorldFace(face);
+	}
+}
+
+static void R_WarpReplay(void)
+{
+	int extra = 0;
+	for (int i = 0; i < warp_count; ++i) {
+		r_currentkey = warp_list[i].key + extra;
+		if (warp_list[i].flags < 0)
+			((mleaf_t *)warp_list[i].item)->key = r_currentkey;
+		else {
+			R_RenderFace(warp_list[i].item, warp_list[i].flags);
+			extra = r_currentkey - warp_list[i].key;
+		}
+	}
+	r_currentkey = warp_end + extra;
+	warp_valid = 0;
+}
+#endif
 
 typedef enum {touchessolid, drawnode, nodrawnode} solidstate_t;
 
@@ -80,6 +158,14 @@ void R_RotateBmodel (void)
 {
 	float	angle, s, c, temp1[3][3], temp2[3][3], temp3[3][3];
 
+#ifdef PS2_A315B
+	if (!currententity->angles[0] && !currententity->angles[1] && !currententity->angles[2]) {
+		static const float identity[3][3] = {{1,0,0},{0,1,0},{0,0,1}};
+		memcpy(entity_rotation, identity, sizeof(entity_rotation));
+		R_TransformFrustum ();
+		return;
+	}
+#endif
 // TODO: should use a look-up table
 // TODO: should really be stored with the entity instead of being reconstructed
 // TODO: could cache lazily, stored in the entity
@@ -452,8 +538,17 @@ void R_RecursiveWorldNode (mnode_t *node, int clipflags)
 	mplane_t	*plane;
 	msurface_t	*surf, **mark;
 	mleaf_t		*pleaf;
-	double		d, dot;
+#ifdef PS2_BSP_FLOAT
+	/* Both operands are already float. Compare directly to retain the
+	 * sign test without double helpers or a rounded subtraction. */
+	float d, dot;
+#else
+	double d, dot;
+#endif
 
+#ifdef PS2_A307P
+	++ap_row[AP_NODES];
+#endif
 	if (node->contents == CONTENTS_SOLID)
 		return;		// solid
 
@@ -481,9 +576,13 @@ void R_RecursiveWorldNode (mnode_t *node, int clipflags)
 			rejectpt[2] = (float)node->minmaxs[pindex[2]];
 			
 			d = DotProduct (rejectpt, view_clipplanes[i].normal);
+#ifdef PS2_BSP_FLOAT
+			if (d <= view_clipplanes[i].dist)
+#else
 			d -= view_clipplanes[i].dist;
 
 			if (d <= 0)
+#endif
 				return;
 
 			acceptpt[0] = (float)node->minmaxs[pindex[3+0]];
@@ -491,9 +590,13 @@ void R_RecursiveWorldNode (mnode_t *node, int clipflags)
 			acceptpt[2] = (float)node->minmaxs[pindex[3+2]];
 
 			d = DotProduct (acceptpt, view_clipplanes[i].normal);
+#ifdef PS2_BSP_FLOAT
+			if (d >= view_clipplanes[i].dist)
+#else
 			d -= view_clipplanes[i].dist;
 
 			if (d >= 0)
+#endif
 				clipflags &= ~(1<<i);	// node is entirely on screen
 		}
 	}
@@ -501,6 +604,9 @@ void R_RecursiveWorldNode (mnode_t *node, int clipflags)
 // if a leaf node, draw stuff
 	if (node->contents < 0)
 	{
+#ifdef PS2_A307P
+		++ap_row[AP_LEAVES];
+#endif
 		pleaf = (mleaf_t *)node;
 
 		mark = pleaf->firstmarksurface;
@@ -521,6 +627,9 @@ void R_RecursiveWorldNode (mnode_t *node, int clipflags)
 			R_StoreEfrags (&pleaf->efrags);
 		}
 
+#ifdef PS2_GS_WARP_NATIVE
+		if (warp_valid) R_WarpRecord(pleaf, -1);
+#endif
 		pleaf->key = r_currentkey;
 		r_currentkey++;		// all bmodels in a leaf share the same key
 	}
@@ -557,12 +666,20 @@ void R_RecursiveWorldNode (mnode_t *node, int clipflags)
 
 	// draw stuff
 		c = node->numsurfaces;
+#ifdef PS2_A307P
+		ap_row[AP_TESTED] += c;
+#endif
 
 		if (c)
 		{
 			surf = cl.worldmodel->surfaces + node->firstsurface;
 
+#ifdef PS2_BSP_FLOAT
+			/* 0.01f lies just below the double threshold. */
+			if (dot < -(float)BACKFACE_EPSILON)
+#else
 			if (dot < -BACKFACE_EPSILON)
+#endif
 			{
 				do
 				{
@@ -588,14 +705,22 @@ void R_RecursiveWorldNode (mnode_t *node, int clipflags)
 						}
 						else
 						{
-							R_RenderFace (surf, clipflags);
+#ifdef PS2_A307P
+                            ProfileWorldFace(surf, clipflags);
+#else
+                            R_RenderFace (surf, clipflags);
+#endif
 						}
 					}
 
 					surf++;
 				} while (--c);
 			}
+#ifdef PS2_BSP_FLOAT
+			else if (dot > (float)BACKFACE_EPSILON)
+#else
 			else if (dot > BACKFACE_EPSILON)
+#endif
 			{
 				do
 				{
@@ -621,7 +746,11 @@ void R_RecursiveWorldNode (mnode_t *node, int clipflags)
 						}
 						else
 						{
-							R_RenderFace (surf, clipflags);
+#ifdef PS2_A307P
+                            ProfileWorldFace(surf, clipflags);
+#else
+                            R_RenderFace (surf, clipflags);
+#endif
 						}
 					}
 
@@ -645,6 +774,9 @@ void R_RecursiveWorldNode (mnode_t *node, int clipflags)
 R_RenderWorld
 ================
 */
+#ifdef PS2_WORLD_STAGE_AUDIT
+#define R_RenderWorld R_RenderWorld_wa_raw
+#endif
 void R_RenderWorld (void)
 {
 	int			i;
@@ -658,7 +790,29 @@ void R_RenderWorld (void)
 	clmodel = currententity->model;
 	r_pcurrentvertbase = clmodel->vertexes;
 
+#ifdef PS2_GS_WARP_NATIVE
+	if (warp_valid && !r_world_native_attempt && warp_start == r_currentkey) {
+#ifdef PS2_A307P
+		AP_TIME(AP_REPLAY, R_WarpReplay());
+#else
+		R_WarpReplay();
+#endif
+		return;
+	}
+	warp_valid = r_native_warp_view && r_world_native_attempt;
+	warp_start = r_currentkey;
+#endif
+#ifdef PS2_DEMO2_THROUGHPUT
+	PS2_Demo2WorldWalk();
+#endif
+#ifdef PS2_A307P
+	AP_TIME(AP_TREE, R_RecursiveWorldNode(clmodel->nodes, 15));
+#else
 	R_RecursiveWorldNode (clmodel->nodes, 15);
+#endif
+#ifdef PS2_GS_WARP_NATIVE
+	warp_end = r_currentkey;
+#endif
 
 // if the driver wants the polygons back to front, play the visible ones back
 // in that order
@@ -670,5 +824,12 @@ void R_RenderWorld (void)
 		}
 	}
 }
-
-
+#ifdef PS2_WORLD_STAGE_AUDIT
+#undef R_RenderWorld
+void R_RenderWorld(void)
+{
+    PS2_WABegin(WA_WALK);
+    R_RenderWorld_wa_raw();
+    PS2_WAEnd();
+}
+#endif

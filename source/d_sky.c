@@ -37,13 +37,12 @@ void D_Sky_uv_To_st (int u, int v, fixed16_t *s, fixed16_t *t)
 	float	wu, wv, temp;
 	vec3_t	end;
 
-	if (r_refdef.vrect.width >= r_refdef.vrect.height)
-		temp = (float)r_refdef.vrect.width;
-	else
-		temp = (float)r_refdef.vrect.height;
-
-	wu = 8192.0 * (float)(u-((int)vid.width>>1)) / temp;
-	wv = 8192.0 * (float)(((int)vid.height>>1)-v) / temp;
+	/* Reconstruct the view ray from the same viewport centre and independent
+	 * horizontal/vertical scales used by the world projector.  Using half of
+	 * the full framebuffer made the status bar and PS2 aspect correction shift
+	 * the sky as camera pitch changed. */
+	wu = 4096.0f * ((float)u - xcenter) * xscaleinv;
+	wv = 4096.0f * (ycenter - (float)v) * yscaleinv;
 
 	end[0] = 4096*vpn[0] + wu*vright[0] + wv*vup[0];
 	end[1] = 4096*vpn[1] + wu*vright[1] + wv*vup[1];

@@ -21,6 +21,9 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 
 #include "quakedef.h"
 #include "r_local.h"
+#ifdef PS2_GS_WARP
+#include "ps2_warp.h"
+#endif
 
 /*
 
@@ -58,6 +61,9 @@ cvar_t	v_ipitch_level = {"v_ipitch_level", "0.3", false};
 
 cvar_t	v_idlescale = {"v_idlescale", "0", false};
 
+#ifdef PS2_HUD_OPTIONS
+cvar_t ps2_diagnostics = {"ps2_diagnostics", "0", true};
+#endif
 cvar_t	crosshair = {"crosshair", "0", true};
 cvar_t	cl_crossx = {"cl_crossx", "0", false};
 cvar_t	cl_crossy = {"cl_crossy", "0", false};
@@ -613,6 +619,10 @@ void V_UpdatePalette (void)
 #else	// !GLQUAKE
 void V_UpdatePalette (void)
 {
+#ifdef PS2_GS_WARP
+	static int previous_warp;
+	int warp = PS2_GS_WarpQueued();
+#endif
 	int		i, j;
 	qboolean	new;
 	byte	*basepal, *newpal;
@@ -650,6 +660,10 @@ void V_UpdatePalette (void)
 		cl.cshifts[CSHIFT_BONUS].percent = 0;
 
 	force = V_CheckGamma ();
+#ifdef PS2_GS_WARP
+	if (warp != previous_warp) force = true;
+	previous_warp = warp;
+#endif
 	if (!new && !force)
 		return;
 			
@@ -676,7 +690,21 @@ void V_UpdatePalette (void)
 		newpal += 3;
 	}
 
-	VID_ShiftPalette (pal);	
+#ifdef PS2_GS_WARP
+	if (warp) {
+		/* Preserve Quake's indexed scene colours. Only the UI and the
+		 * native pre-tint geometry omit the contents shift. */
+		PS2_GS_WarpPalette(pal);
+		for (i = 0; i < 768; ++i) {
+			int value = host_basepal[i];
+			for (j = CSHIFT_CONTENTS + 1; j < NUM_CSHIFTS; ++j)
+				value += (cl.cshifts[j].percent *
+					(cl.cshifts[j].destcolor[i % 3] - value)) >> 8;
+			pal[i] = gammatable[value];
+		}
+	}
+#endif
+	VID_ShiftPalette (pal);
 }
 #endif	// !GLQUAKE
 
@@ -1053,7 +1081,7 @@ void V_RenderView (void)
 		R_RenderView ();
 	}
 
-#ifndef GLQUAKE
+#if !defined(GLQUAKE) && !defined(PS2_HUD_OPTIONS)
 	if (crosshair.value)
 		Draw_Character (scr_vrect.x + scr_vrect.width/2 + cl_crossx.value, 
 			scr_vrect.y + scr_vrect.height/2 + cl_crossy.value, '+');
@@ -1089,6 +1117,9 @@ void V_Init (void)
 
 	Cvar_RegisterVariable (&v_idlescale);
 	Cvar_RegisterVariable (&crosshair);
+#ifdef PS2_HUD_OPTIONS
+	Cvar_RegisterVariable (&ps2_diagnostics);
+#endif
 	Cvar_RegisterVariable (&cl_crossx);
 	Cvar_RegisterVariable (&cl_crossy);
 	Cvar_RegisterVariable (&gl_cshiftpercent);

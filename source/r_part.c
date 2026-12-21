@@ -35,6 +35,48 @@ particle_t	*active_particles, *free_particles;
 particle_t	*particles;
 int			r_numparticles;
 
+#ifdef PS2_GS_PARTICLE_DEFER_RASTER
+typedef struct { vec3_t org; float color; } particle_draw_snapshot_t;
+static particle_draw_snapshot_t *particle_draw_snapshots;
+static int particle_draw_count;
+int r_particle_capture_only, r_particle_software_only;
+
+int R_ParticlesCanDefer(void) { return particle_draw_snapshots != NULL; }
+void R_BeginParticleDefer(int enabled)
+{
+	particle_draw_count = 0;
+	r_particle_capture_only = enabled;
+	r_particle_software_only = 0;
+}
+static void R_SaveParticleDraw(particle_t *particle)
+{
+	particle_draw_snapshot_t *snapshot;
+	if (particle_draw_count >= r_numparticles)
+		Sys_Error("Particle draw snapshot overflow");
+	snapshot = &particle_draw_snapshots[particle_draw_count++];
+	VectorCopy(particle->org, snapshot->org);
+	snapshot->color = particle->color;
+}
+void R_ReplayDeferredParticles(void)
+{
+	int i;
+	particle_t particle;
+	memset(&particle, 0, sizeof(particle));
+	r_particle_capture_only = 0;
+	r_particle_software_only = 1;
+	D_StartParticles();
+	for (i = 0; i < particle_draw_count; ++i)
+	{
+		VectorCopy(particle_draw_snapshots[i].org, particle.org);
+		particle.color = particle_draw_snapshots[i].color;
+		D_DrawParticle(&particle);
+	}
+	D_EndParticles();
+	r_particle_software_only = 0;
+	particle_draw_count = 0;
+}
+#endif
+
 vec3_t			r_pright, r_pup, r_ppn;
 
 
@@ -62,6 +104,10 @@ void R_InitParticles (void)
 
 	particles = (particle_t *)
 			Hunk_AllocName (r_numparticles * sizeof(particle_t), "particles");
+	#ifdef PS2_GS_PARTICLE_DEFER_RASTER
+	particle_draw_snapshots = (particle_draw_snapshot_t *)Hunk_AllocName(
+		r_numparticles * sizeof(particle_draw_snapshot_t), "particle_draw");
+	#endif
 }
 
 #ifdef QUAKE2
@@ -648,6 +694,16 @@ extern	cvar_t	sv_gravity;
 
 void R_DrawParticles (void)
 {
+#ifdef PS2_A314P
+	/* The first float >= cl.time gives exactly the original strict
+	 * comparison for every float lifetime, including equality. */
+	union { float f; unsigned u; } cutoff = { (float)cl.time };
+	if ((double)cutoff.f < cl.time)
+		cutoff.u += cutoff.f < 0.0f ? -1u : 1u;
+	const float particle_time = cutoff.f;
+#else
+	const double particle_time = cl.time;
+#endif
 	particle_t		*p, *kill;
 	float			grav;
 	int				i;
@@ -684,7 +740,7 @@ void R_DrawParticles (void)
 	for ( ;; ) 
 	{
 		kill = active_particles;
-		if (kill && kill->die < cl.time)
+		if (kill && kill->die < particle_time)
 		{
 			active_particles = kill->next;
 			kill->next = free_particles;
@@ -699,7 +755,7 @@ void R_DrawParticles (void)
 		for ( ;; )
 		{
 			kill = p->next;
-			if (kill && kill->die < cl.time)
+			if (kill && kill->die < particle_time)
 			{
 				p->next = kill->next;
 				kill->next = free_particles;
@@ -725,6 +781,9 @@ void R_DrawParticles (void)
 		glTexCoord2f (0,1);
 		glVertex3f (p->org[0] + right[0]*scale, p->org[1] + right[1]*scale, p->org[2] + right[2]*scale);
 #else
+		#ifdef PS2_GS_PARTICLE_DEFER_RASTER
+		if (r_particle_capture_only) R_SaveParticleDraw(p);
+		#endif
 		D_DrawParticle (p);
 #endif
 		p->org[0] += p->vel[0]*frametime;
@@ -797,4 +856,13 @@ void R_DrawParticles (void)
 	D_EndParticles ();
 #endif
 }
+
+#ifdef PS2_GS_ALIAS_DEFER_RASTER
+int R_HasActiveParticles(void)
+{
+	/* Conservative, read-only gate: expired nodes are still treated as mixed.
+	 * Simulation and removal remain solely in the original particle pass. */
+	return active_particles != NULL;
+}
+#endif
 

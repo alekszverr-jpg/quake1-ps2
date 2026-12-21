@@ -1,3 +1,4 @@
+#include "ps2_world_lazy.h"
 /*
 Copyright (C) 1996-1997 Id Software, Inc.
 
@@ -53,6 +54,34 @@ typedef struct {
 int	r_p0[6], r_p1[6], r_p2[6];
 
 byte		*d_pcolormap;
+
+#ifdef PS2_GS_ALIAS_WRITE_MASK
+#ifdef PS2_GS_ENTITY_OVERLAY_SPARSE
+#define D_PS2_MARK_ALIAS_OFFSET(offset) \
+	do { \
+		if (ps2_alias_write_mask) \
+		{ \
+			int ps2_alias_offset__ = (offset); \
+			ps2_alias_write_mask[ps2_alias_offset__] = 1; \
+			if (ps2_alias_write_bounds_active) \
+			{ \
+				if (ps2_alias_offset__ < ps2_alias_write_min) \
+					ps2_alias_write_min = ps2_alias_offset__; \
+				if (ps2_alias_offset__ > ps2_alias_write_max) \
+					ps2_alias_write_max = ps2_alias_offset__; \
+			} \
+		} \
+	} while (0)
+#else
+#define D_PS2_MARK_ALIAS_OFFSET(offset) \
+	do { if (ps2_alias_write_mask) ps2_alias_write_mask[(offset)] = 1; } while (0)
+#endif
+#define D_PS2_MARK_ALIAS_POINTER(pointer) \
+	D_PS2_MARK_ALIAS_OFFSET((byte *)(pointer) - (byte *)d_viewbuffer)
+#else
+#define D_PS2_MARK_ALIAS_OFFSET(offset) ((void)0)
+#define D_PS2_MARK_ALIAS_POINTER(pointer) ((void)0)
+#endif
 
 int			d_aflatcolor;
 int			d_xdenom;
@@ -124,10 +153,26 @@ D_PolysetDraw
 */
 void D_PolysetDraw (void)
 {
+	#ifdef PS2_ENT_PROFILE
+	int profile_previous;
+	#endif
 	spanpackage_t	spans[DPS_MAXSPANS + 1 +
 			((CACHE_SIZE - 1) / sizeof(spanpackage_t)) + 1];
 						// one extra because of cache line pretouching
 
+	#ifdef PS2_GS_VIEWMODEL_PREFLIGHT
+	#ifdef PS2_GS_ALIAS_DEFER_RASTER
+	if (r_alias_capture_only)
+		return;
+	#endif
+	if (r_viewmodel_capture_only)
+		return;
+	if (currententity == &cl.viewent)
+		r_viewmodel_software_draws++;
+	#endif
+	#ifdef PS2_ENT_PROFILE
+	profile_previous = PS2_EntEnter(ENT_RASTER);
+	#endif
 	a_spans = (spanpackage_t *)
 			(((long)&spans[0] + CACHE_SIZE - 1) & ~(CACHE_SIZE - 1));
 
@@ -139,6 +184,9 @@ void D_PolysetDraw (void)
 	{
 		D_DrawNonSubdiv ();
 	}
+	#ifdef PS2_ENT_PROFILE
+	PS2_EntLeave(profile_previous);
+	#endif
 }
 
 
@@ -149,9 +197,25 @@ D_PolysetDrawFinalVerts
 */
 void D_PolysetDrawFinalVerts (finalvert_t *fv, int numverts)
 {
+	#ifdef PS2_ENT_PROFILE
+	int profile_previous;
+	#endif
 	int		i, z;
 	short	*zbuf;
+	#ifdef PS2_GS_VIEWMODEL_PREFLIGHT
+	#ifdef PS2_GS_ALIAS_DEFER_RASTER
+	if (r_alias_capture_only)
+		return;
+	#endif
+	if (r_viewmodel_capture_only)
+		return;
+	if (currententity == &cl.viewent)
+		r_viewmodel_software_draws++;
+	#endif
 
+	#ifdef PS2_ENT_PROFILE
+	profile_previous = PS2_EntEnter(ENT_RASTER);
+	#endif
 	for (i=0 ; i<numverts ; i++, fv++)
 	{
 	// valid triangle coordinates for filling can include the bottom and
@@ -168,10 +232,18 @@ void D_PolysetDrawFinalVerts (finalvert_t *fv, int numverts)
 				*zbuf = z;
 				pix = skintable[fv->v[3]>>16][fv->v[2]>>16];
 				pix = ((byte *)acolormap)[pix + (fv->v[4] & 0xFF00) ];
-				d_viewbuffer[d_scantable[fv->v[1]] + fv->v[0]] = pix;
+				{
+					int offset = d_scantable[fv->v[1]] + fv->v[0];
+					d_viewbuffer[offset] = pix;
+                    PS2_LazyForeground(offset);
+					D_PS2_MARK_ALIAS_OFFSET(offset);
+				}
 			}
 		}
 	}
+	#ifdef PS2_ENT_PROFILE
+	PS2_EntLeave(profile_previous);
+	#endif
 }
 
 
@@ -180,6 +252,7 @@ void D_PolysetDrawFinalVerts (finalvert_t *fv, int numverts)
 D_DrawSubdiv
 ================
 */
+
 void D_DrawSubdiv (void)
 {
 	mtriangle_t		*ptri;
@@ -205,6 +278,10 @@ void D_DrawSubdiv (void)
 			continue;
 		}
 
+		#ifdef PS2_GS_ALIAS_FUSED_WALK
+		if (r_alias_inline_capture)
+			R_AliasCaptureRasterTriangle(index0, index1, index2, ptri[i].facesfront);
+		#endif
 		d_pcolormap = &((byte *)acolormap)[index0->v[4] & 0xFF00];
 
 		if (ptri[i].facesfront)
@@ -267,6 +344,10 @@ void D_DrawNonSubdiv (void)
 			continue;
 		}
 
+		#ifdef PS2_GS_ALIAS_FUSED_WALK
+		if (r_alias_inline_capture)
+			R_AliasCaptureRasterTriangle(index0, index1, index2, ptri->facesfront);
+		#endif
 		r_p0[0] = index0->v[0];		// u
 		r_p0[1] = index0->v[1];		// v
 		r_p0[2] = index0->v[2];		// s
@@ -377,7 +458,12 @@ split:
 		
 		*zbuf = z;
 		pix = d_pcolormap[skintable[new[3]>>16][new[2]>>16]];
-		d_viewbuffer[d_scantable[new[1]] + new[0]] = pix;
+		{
+			int offset = d_scantable[new[1]] + new[0];
+			d_viewbuffer[offset] = pix;
+                    PS2_LazyForeground(offset);
+			D_PS2_MARK_ALIAS_OFFSET(offset);
+		}
 	}
 
 nodraw:
@@ -511,6 +597,22 @@ void D_PolysetSetUpForLineScan(fixed8_t startvertu, fixed8_t startvertv,
 	}
 	else
 	{
+#ifdef PS2_ALIAS_INTEGER_EDGES
+		if (tn > 0)
+		{
+			/* These are integer pixel deltas. C division truncates toward zero;
+			 * adjust negative remainders to preserve FloorDivMod's floor rule. */
+			ubasestep = tm / tn;
+			erroradjustup = tm % tn;
+			if (erroradjustup < 0)
+			{
+				ubasestep--;
+				erroradjustup += tn;
+			}
+			erroradjustdown = tn;
+			return;
+		}
+#endif
 		dm = (double)tm;
 		dn = (double)tn;
 
@@ -613,6 +715,20 @@ D_PolysetDrawSpans8
 */
 void D_PolysetDrawSpans8 (spanpackage_t *pspanpackage)
 {
+#ifdef PS2_ALIAS_MASK_BATCH
+	const int span_lazy_active = ps2_lazy_active;
+	byte *lazy_byte;
+	unsigned lazy_bit, lazy_clear;
+	int lazy_batch;
+#endif
+	#ifdef PS2_GS_ALIAS_LOCAL_STEPS
+	/* The destination byte writes can alias global storage in C. Snapshot
+	 * immutable triangle parameters so EE need not reload them per pixel. */
+	const int span_zstep = r_zistepx, span_lightstep = r_lstepx;
+	const int span_texstep = a_ststepxwhole, span_sstep = a_sstepxfrac;
+	const int span_tstep = a_tstepxfrac, span_skinwidth = r_affinetridesc.skinwidth;
+	byte * const span_colormap = (byte *)acolormap;
+	#endif
 	int		lcount;
 	byte	*lpdest;
 	byte	*lptex;
@@ -620,6 +736,11 @@ void D_PolysetDrawSpans8 (spanpackage_t *pspanpackage)
 	int		llight;
 	int		lzi;
 	short	*lpz;
+	#ifdef PS2_GS_ALIAS_SPAN_MASK_BOUNDS
+	byte *span_mask;
+	byte *first_write;
+	byte *last_write;
+	#endif
 
 	do
 	{
@@ -645,16 +766,111 @@ void D_PolysetDrawSpans8 (spanpackage_t *pspanpackage)
 			ltfrac = pspanpackage->tfrac;
 			llight = pspanpackage->light;
 			lzi = pspanpackage->zi;
+#ifdef PS2_ALIAS_Z_PREFIX_SKIP
+			/* Rejected pixels never write colour, Z or masks. Walk their exact
+			 * depth tests first, then advance UV/light once at the first survivor.
+			 * Bound the arithmetic to a native row and normalized fractions. */
+			if (lcount >= 8 && lcount <= 640 &&
+				(unsigned)lsfrac <= 65535 && (unsigned)ltfrac <= 65535 &&
+				(unsigned)span_sstep <= 65535 && (unsigned)span_tstep <= 65535)
+			{
+				int skipped = 0;
+				while (lcount && (lzi >> 16) < *lpz)
+				{
+					lzi += span_zstep;
+					lpz++;
+					lcount--;
+					skipped++;
+				}
+				if (!lcount)
+				{
+					/* No writes, so no bounds or lazy foreground bits change. */
+					pspanpackage++;
+					continue;
+				}
+				if (skipped)
+				{
+					int s_total = lsfrac + span_sstep * skipped;
+					int t_total = ltfrac + span_tstep * skipped;
+					lpdest += skipped;
+					llight = (int)((unsigned)llight +
+						(unsigned)span_lightstep * (unsigned)skipped);
+					lptex += span_texstep * skipped + (s_total >> 16) +
+						(t_total >> 16) * span_skinwidth;
+					lsfrac = s_total & 65535;
+					ltfrac = t_total & 65535;
+				}
+			}
+#endif
+#ifdef PS2_ALIAS_MASK_BATCH
+			{
+				int offset = lpdest - (byte *)d_viewbuffer;
+				lazy_batch = span_lazy_active && (unsigned)offset < PS2_LAZY_PIXELS &&
+					lcount > 0 && lcount <= PS2_LAZY_PIXELS - offset;
+				lazy_byte = lazy_batch ? ps2_lazy_mask + (offset >> 3) : NULL;
+				lazy_bit = 1u << (offset & 7);
+				lazy_clear = 0;
+			}
+#endif
+			#ifdef PS2_GS_ALIAS_SPAN_MASK_BOUNDS
+			span_mask = ps2_alias_write_mask ? ps2_alias_write_mask +
+				(lpdest - (byte *)d_viewbuffer) : NULL;
+			first_write = NULL;
+			last_write = NULL;
+			#endif
 
+			#ifdef PS2_ALIAS_SPAN_UNROLL4
+			/* Keep scalar Z/color/mask decisions and their exact order. GCC emits
+			 * a four-pixel body plus the short-span remainder on EE. */
+			#pragma GCC unroll 4
+			#endif
 			do
 			{
 				if ((lzi >> 16) >= *lpz)
 				{
+#ifdef PS2_ALIAS_MASK_BATCH
+					if (lazy_batch)
+						lazy_clear |= lazy_bit;
+					else
+#endif
+                    PS2_LazyForeground(lpdest - (byte *)d_viewbuffer);
+					#ifdef PS2_GS_ALIAS_LOCAL_STEPS
+					*lpdest = span_colormap[*lptex + (llight & 0xFF00)];
+					#else
 					*lpdest = ((byte *)acolormap)[*lptex + (llight & 0xFF00)];
+					#endif
+					#ifdef PS2_GS_ALIAS_SPAN_MASK_BOUNDS
+					if (span_mask)
+					{
+						*span_mask = 1;
+						if (!first_write) first_write = lpdest;
+						last_write = lpdest;
+					}
+					#else
+					D_PS2_MARK_ALIAS_POINTER(lpdest);
+					#endif
 // gel mapping					*lpdest = gelmap[*lpdest];
 					*lpz = lzi >> 16;
 				}
 				lpdest++;
+				#ifdef PS2_GS_ALIAS_SPAN_MASK_BOUNDS
+				if (span_mask) span_mask++;
+				#endif
+				#ifdef PS2_GS_ALIAS_LOCAL_STEPS
+				lzi += span_zstep;
+				lpz++;
+				llight += span_lightstep;
+				lptex += span_texstep;
+				lsfrac += span_sstep;
+				lptex += lsfrac >> 16;
+				lsfrac &= 0xFFFF;
+				ltfrac += span_tstep;
+				if (ltfrac & 0x10000)
+				{
+					lptex += span_skinwidth;
+					ltfrac &= 0xFFFF;
+				}
+				#else
 				lzi += r_zistepx;
 				lpz++;
 				llight += r_lstepx;
@@ -668,7 +884,37 @@ void D_PolysetDrawSpans8 (spanpackage_t *pspanpackage)
 					lptex += r_affinetridesc.skinwidth;
 					ltfrac &= 0xFFFF;
 				}
+				#endif
+#ifdef PS2_ALIAS_MASK_BATCH
+				/* No lazy-mask reads occur during alias rasterization. Accumulate
+				 * exact Z-passing bits and update each byte only once. */
+				if (lazy_batch)
+				{
+					lazy_bit <<= 1;
+					if (lazy_bit == 256)
+					{
+						if (lazy_clear) *lazy_byte &= ~lazy_clear;
+						lazy_byte++;
+						lazy_bit = 1;
+						lazy_clear = 0;
+					}
+				}
+#endif
 			} while (--lcount);
+#ifdef PS2_ALIAS_MASK_BATCH
+			if (lazy_batch && lazy_clear) *lazy_byte &= ~lazy_clear;
+#endif
+			#ifdef PS2_GS_ALIAS_SPAN_MASK_BOUNDS
+			/* Pixel visibility is unchanged. Update shared scan bounds once per
+			 * span, using its first/last actual Z-passing writes. */
+			if (first_write && ps2_alias_write_bounds_active)
+			{
+				int first = first_write - (byte *)d_viewbuffer;
+				int last = last_write - (byte *)d_viewbuffer;
+				if (first < ps2_alias_write_min) ps2_alias_write_min = first;
+				if (last > ps2_alias_write_max) ps2_alias_write_max = last;
+			}
+			#endif
 		}
 
 		pspanpackage++;
@@ -706,7 +952,8 @@ void D_PolysetFillSpans8 (spanpackage_t *pspanpackage)
 
 			do
 			{
-				*lpdest++ = color;
+				PS2_LazyForeground(lpdest - (byte *)d_viewbuffer);
+                *lpdest++ = color;
 			} while (--lcount);
 		}
 
@@ -1071,6 +1318,8 @@ split:
 		pix = skintable[new[3]>>16][new[2]>>16];
 //		pix = ((byte *)acolormap)[pix + (new[4] & 0xFF00)];
 		d_viewbuffer[ofs] = pix;
+        PS2_LazyForeground(ofs);
+		D_PS2_MARK_ALIAS_OFFSET(ofs);
 	}
 
 // recursively continue

@@ -344,6 +344,29 @@ void R_AliasClipTriangle (mtriangle_t *ptri)
 	{
 		mtri.vertindex[1] = i;
 		mtri.vertindex[2] = i+1;
+		#if defined(PS2_GS_ALIAS_PROBE) && defined(PS2_GS_ALIAS_DIRECT)
+		{
+			int gs_owned = 0;
+			if (r_drawpolys
+			#ifdef PS2_GS_VIEWMODEL_CLIPPED_CAPTURE
+			/* The masked GS colour pass also runs on Software-depth frames.
+			 * Capture its clipped occluders as well as its in-bounds faces. */
+			|| currententity == &cl.viewent
+			#endif
+			#ifdef PS2_GS_SOFTWARE_DEPTH_UPLOAD
+			|| currententity != &cl.viewent
+			#endif
+			) gs_owned = R_AliasProbeClippedTriangle(fv[pingpong], &mtri);
+			#ifdef PS2_GS_ALIAS_REUSE_CULL
+			/* Test the final clipped fan, never the unclipped source face. */
+			if (gs_owned == ALIAS_GS_CULLED) continue;
+			#endif
+			#ifndef PS2_GS_ALIAS_VISIBILITY_MASK
+		if (gs_owned)
+			continue;
+			#endif
+		}
+		#endif
 		D_PolysetDraw ();
 	}
 }

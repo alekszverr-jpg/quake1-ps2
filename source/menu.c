@@ -285,6 +285,29 @@ void M_ToggleMenu_f (void)
 
 int	m_main_cursor;
 #define	MAIN_ITEMS	5
+#ifdef PS2_SCENE_BENCH
+static const struct {
+    char *label;
+    char *command;
+} main_benchmarks[] = {
+    {"Scene benchmark", "scene_bench\n"},
+    {"World benchmark", "scene_bench world\n"},
+    {"Lightmap benchmark", "scene_bench lightmaps\n"},
+    {"Lightmap cache A/B", "scene_bench cache\n"},
+    {"World submit profile", "scene_bench submit\n"},
+    {"NPOT texture cache A/B", "scene_bench npot\n"},
+    {"NPOT texture detail", "scene_bench npotdetail\n"},
+    {"Full frame NPOT A/B", "scene_bench npotfull\n"}
+};
+
+static int M_MainItemCount(void)
+{
+    return MAIN_ITEMS + (sv.active && cls.signon == SIGNONS && !cls.demoplayback ?
+        (int)(sizeof(main_benchmarks) / sizeof(main_benchmarks[0])) : 0);
+}
+#else
+#define M_MainItemCount() MAIN_ITEMS
+#endif
 
 
 void M_Menu_Main_f (void)
@@ -296,6 +319,7 @@ void M_Menu_Main_f (void)
 	}
 	key_dest = key_menu;
 	m_state = m_main;
+	if (m_main_cursor >= M_MainItemCount()) m_main_cursor = 0;
 	m_entersound = true;
 }
 
@@ -310,7 +334,24 @@ void M_Main_Draw (void)
 	M_DrawPic ( (320-p->width)/2, 4, p);
 	M_DrawTransPic (72, 32, Draw_CachePic ("gfx/mainmenu.lmp") );
 
+#ifdef PS2_SCENE_BENCH
+    int item_count = M_MainItemCount();
+    if (m_main_cursor >= item_count)
+        m_main_cursor = 0;
+    for (int item = MAIN_ITEMS; item < item_count; ++item) {
+        int y = 144 + (item - MAIN_ITEMS) * 9;
+        M_PrintWhite(72, y, main_benchmarks[item - MAIN_ITEMS].label);
+        if (m_main_cursor == item)
+            M_DrawCharacter(58, y, 12 + ((int)(realtime * 4) & 1));
+    }
+    if (m_main_cursor >= MAIN_ITEMS)
+        return;
+#endif
+#ifdef PS2_VISUAL_TEST
+	f = 0;
+#else
 	f = (int)(host_time * 10)%6;
+#endif
 
 	M_DrawTransPic (54, 32 + m_main_cursor * 20,Draw_CachePic( va("gfx/menudot%i.lmp", f+1 ) ) );
 }
@@ -330,19 +371,28 @@ void M_Main_Key (int key)
 
 	case K_DOWNARROW:
 		S_LocalSound ("misc/menu1.wav");
-		if (++m_main_cursor >= MAIN_ITEMS)
+		if (++m_main_cursor >= M_MainItemCount())
 			m_main_cursor = 0;
 		break;
 
 	case K_UPARROW:
 		S_LocalSound ("misc/menu1.wav");
 		if (--m_main_cursor < 0)
-			m_main_cursor = MAIN_ITEMS - 1;
+			m_main_cursor = M_MainItemCount() - 1;
 		break;
 
 	case K_ENTER:
 		m_entersound = true;
 
+#ifdef PS2_SCENE_BENCH
+        if (m_main_cursor >= MAIN_ITEMS && m_main_cursor < M_MainItemCount()) {
+            key_dest = key_game;
+            m_state = m_none;
+            cls.demonum = m_save_demonum;
+            Cbuf_AddText(main_benchmarks[m_main_cursor - MAIN_ITEMS].command);
+            return;
+        }
+#endif
 		switch (m_main_cursor)
 		{
 		case 0:
@@ -1048,7 +1098,17 @@ again:
 //=============================================================================
 /* OPTIONS MENU */
 
-#ifdef _WIN32
+#ifdef PS2_HUD_OPTIONS
+#define OPTIONS_ITEMS 14
+static char *crosshair_names[] = {"Off", "Dot", "Cross"};
+static char *diagnostic_names[] = {"Off", "FPS", "Full"};
+
+static int M_HudMode(char *name)
+{
+	float value = Cvar_VariableValue(name);
+	return value >= 2 ? 2 : value >= 1 ? 1 : 0;
+}
+#elif defined(_WIN32)
 #define	OPTIONS_ITEMS	14
 #else
 #define	OPTIONS_ITEMS	13
@@ -1073,6 +1133,14 @@ void M_Menu_Options_f (void)
 }
 
 
+#ifdef _EE
+static void M_AdjustPad(char *name, int delta, int maximum)
+{
+	int value = (int)Cvar_VariableValue(name) + delta;
+	Cvar_SetValue(name, value < 0 ? 0 : value > maximum ? maximum : value);
+}
+#endif
+
 void M_AdjustSliders (int dir)
 {
 	S_LocalSound ("misc/menu3.wav");
@@ -1095,6 +1163,11 @@ void M_AdjustSliders (int dir)
 			v_gamma.value = 1;
 		Cvar_SetValue ("gamma", v_gamma.value);
 		break;
+#ifdef _EE
+	case 5:
+		M_AdjustPad("pad_look_speed", dir, 10);
+		break;
+#else
 	case 5:	// mouse speed
 		sensitivity.value += dir * 0.5;
 		if (sensitivity.value < 1)
@@ -1103,6 +1176,7 @@ void M_AdjustSliders (int dir)
 			sensitivity.value = 11;
 		Cvar_SetValue ("sensitivity", sensitivity.value);
 		break;
+#endif
 	case 6:	// music volume
 #ifdef _WIN32
 		bgmvolume.value += dir * 1.0;
@@ -1137,6 +1211,26 @@ void M_AdjustSliders (int dir)
 		}
 		break;
 
+#ifdef _EE
+	case 9:
+		Cvar_SetValue("pad_invert", !Cvar_VariableValue("pad_invert"));
+		break;
+	case 10:
+		M_AdjustPad("pad_move_deadzone", 2 * dir, 30);
+		break;
+	case 11:
+		M_AdjustPad("pad_look_deadzone", 2 * dir, 30);
+		break;
+#ifdef PS2_HUD_OPTIONS
+	case 12:
+	case 13:
+	{
+		char *name = options_cursor == 12 ? "crosshair" : "ps2_diagnostics";
+		Cvar_SetValue(name, (M_HudMode(name) + dir + 3) % 3);
+		break;
+	}
+#endif
+#else
 	case 9:	// invert mouse
 		Cvar_SetValue ("m_pitch", -m_pitch.value);
 		break;
@@ -1148,6 +1242,7 @@ void M_AdjustSliders (int dir)
 	case 11:	// lookstrafe
 		Cvar_SetValue ("lookstrafe", !lookstrafe.value);
 		break;
+#endif
 
 #ifdef _WIN32
 	case 13:	// _windowed_mouse
@@ -1208,8 +1303,13 @@ void M_Options_Draw (void)
 	r = (1.0 - v_gamma.value) / 0.5;
 	M_DrawSlider (220, 64, r);
 
+#ifdef _EE
+	M_Print (16, 72, "            Look Speed");
+	r = Cvar_VariableValue("pad_look_speed") / 10.0f;
+#else
 	M_Print (16, 72, "           Mouse Speed");
 	r = (sensitivity.value - 1)/10;
+#endif
 	M_DrawSlider (220, 72, r);
 
 	M_Print (16, 80, "       CD Music Volume");
@@ -1223,6 +1323,14 @@ void M_Options_Draw (void)
 	M_Print (16, 96,  "            Always Run");
 	M_DrawCheckbox (220, 96, cl_forwardspeed.value > 200);
 
+#ifdef _EE
+	M_Print (16, 104, "          Invert Look");
+	M_DrawCheckbox (220, 104, Cvar_VariableValue("pad_invert"));
+	M_Print (16, 112, "         Move Deadzone");
+	M_DrawSlider (220, 112, Cvar_VariableValue("pad_move_deadzone") / 30.0f);
+	M_Print (16, 120, "         Look Deadzone");
+	M_DrawSlider (220, 120, Cvar_VariableValue("pad_look_deadzone") / 30.0f);
+#else
 	M_Print (16, 104, "          Invert Mouse");
 	M_DrawCheckbox (220, 104, m_pitch.value < 0);
 
@@ -1231,9 +1339,17 @@ void M_Options_Draw (void)
 
 	M_Print (16, 120, "            Lookstrafe");
 	M_DrawCheckbox (220, 120, lookstrafe.value);
+#endif
 
+#ifdef PS2_HUD_OPTIONS
+	M_Print (16, 128, "             Crosshair");
+	M_PrintWhite (220, 128, crosshair_names[M_HudMode("crosshair")]);
+	M_Print (16, 136, "           Diagnostics");
+	M_PrintWhite (220, 136, diagnostic_names[M_HudMode("ps2_diagnostics")]);
+#else
 	if (vid_menudrawfn)
 		M_Print (16, 128, "         Video Options");
+#endif
 
 #ifdef _WIN32
 	if (modestate == MS_WINDOWED)
@@ -1270,9 +1386,11 @@ void M_Options_Key (int k)
 		case 2:
 			Cbuf_AddText ("exec default.cfg\n");
 			break;
+#ifndef PS2_HUD_OPTIONS
 		case 12:
 			M_Menu_Video_f ();
 			break;
+#endif
 		default:
 			M_AdjustSliders (1);
 			break;
@@ -1302,6 +1420,7 @@ void M_Options_Key (int k)
 		break;
 	}
 
+#ifndef PS2_HUD_OPTIONS
 	if (options_cursor == 12 && vid_menudrawfn == NULL)
 	{
 		if (k == K_UPARROW)
@@ -1309,6 +1428,7 @@ void M_Options_Key (int k)
 		else
 			options_cursor = 0;
 	}
+#endif
 
 #ifdef _WIN32
 	if ((options_cursor == 13) && (modestate != MS_WINDOWED))

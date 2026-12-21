@@ -506,11 +506,16 @@ extern void put_image(uint16 x, uint16 y, uint16 w, uint16 h, uint32 *data);
 extern void fill_rect(uint16 x0, uint16 y0, uint16 x1, uint16 y1);
 #ifdef PS2_EXPERIMENTAL_GS
 extern void gs_set_texture_palette(const unsigned char *palette);
+#ifdef PS2_HUD_OPTIONS
+void gs_set_crosshair(int mode, int x, int y);
+#endif
 extern void put_image8(uint16 w, uint16 h, unsigned char *data,
-	int hud_top, int hud_source_x);
+	int hud_top, int hud_source_x, int direct_scene);
 #ifdef PS2_GS_WORLD_BATCH
 extern void gs_set_viewmodel_overlay(uint16 x, uint16 y, uint16 w, uint16 h,
 	uint32 *data);
+extern void gs_set_entity_overlay(uint16 w, uint16 h, unsigned char *data);
+extern void gs_set_metrics_overlay(uint16 w, uint16 h, unsigned char *data);
 #endif
 #endif
 

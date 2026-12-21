@@ -53,6 +53,7 @@ typedef struct particle_s
 
 typedef struct polyvert_s {
 	float	u, v, zi, s, t;
+	float	position[3];
 } polyvert_t;
 
 typedef struct polydesc_s {
@@ -67,6 +68,12 @@ typedef struct finalvert_s {
 	int		v[6];		// u, v, s, t, l, 1/z
 	int		flags;
 	float	reserved;
+	#ifdef PS2_GS_ALIAS_SUBPIXEL_XY
+	/* Preserve the projection before Quake truncates screen X/Y to integer
+	 * pixels.  The Software rasterizer still uses v[0]/v[1]; direct GS alias
+	 * triangles need the fractional position which corresponds to v[5]. */
+	float	gs_x, gs_y;
+	#endif
 } finalvert_t;
 
 // !!! if this is changed, it must be changed in d_ifacea.h too !!!
@@ -128,6 +135,7 @@ extern float	r_aliasuvscale;		// scale-up factor for screen u and v
 									//  on Alias vertices passed to driver
 extern int		r_pixbytes;
 extern qboolean	r_dowarp;
+extern qboolean	r_frame_warped;
 
 extern affinetridesc_t	r_affinetridesc;
 extern spritedesc_t		r_spritedesc;
@@ -199,6 +207,9 @@ typedef struct
 	int			surfmip;	// mipmapped ratio of surface texels / world pixels
 	int			surfwidth;	// in mipmapped texels
 	int			surfheight;	// in mipmapped texels
+#ifdef PS2_A313B
+	unsigned *previous_lights;
+#endif
 } drawsurf_t;
 
 extern drawsurf_t	r_drawsurf;

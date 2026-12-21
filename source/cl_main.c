@@ -51,6 +51,9 @@ lightstyle_t	cl_lightstyle[MAX_LIGHTSTYLES];
 dlight_t		cl_dlights[MAX_DLIGHTS];
 
 int				cl_numvisedicts;
+#ifdef PS2_SCENE_BENCH
+int cl_scene_base_visedicts;
+#endif
 entity_t		*cl_visedicts[MAX_VISEDICTS];
 
 /*
@@ -68,6 +71,9 @@ void CL_ClearState (void)
 
 // wipe the entire cl structure
 	memset (&cl, 0, sizeof(cl));
+#ifdef PS2_SCENE_BENCH
+	cl_scene_base_visedicts = 0;
+#endif
 
 	SZ_Clear (&cls.message);
 
@@ -655,6 +661,10 @@ int CL_ReadFromServer (void)
 
 	CL_RelinkEntities ();
 	CL_UpdateTEnts ();
+#ifdef PS2_SCENE_BENCH
+	/* The render-side BSP walk appends static entities after this prefix. */
+	cl_scene_base_visedicts = cl_numvisedicts;
+#endif
 
 //
 // bring the links up to date

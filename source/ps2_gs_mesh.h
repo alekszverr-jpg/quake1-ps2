@@ -35,10 +35,14 @@ typedef struct ps2_gs_mesh_stats_s
 	int vertices;
 	int triangles;
 	int bytes;
+	int junction_vertices;
+	int junction_overflows;
 } ps2_gs_mesh_stats_t;
 
 void PS2_GS_BuildSurfaceMesh(model_t *model, msurface_t *surface);
 void PS2_GS_ResetMeshStats(void);
+void PS2_GS_MeshBegin(model_t *model);
+void PS2_GS_MeshEnd(void);
 const ps2_gs_mesh_stats_t *PS2_GS_GetMeshStats(void);
 
 #endif

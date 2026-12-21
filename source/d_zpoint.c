@@ -21,6 +21,7 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 
 #include "quakedef.h"
 #include "d_local.h"
+#include "ps2_world_lazy.h"
 
 
 /*
@@ -42,6 +43,7 @@ void D_DrawZPoint (void)
 	{
 		*pz = izi;
 		*pdest = r_zpointdesc.color;
+		PS2_LazyForeground(pdest - (byte *)d_viewbuffer);
 	}
 }
 

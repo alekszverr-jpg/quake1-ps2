@@ -1,3 +1,4 @@
+#include "ps2_world_lazy.h"
 /*
 Copyright (C) 1996-1997 Id Software, Inc.
 
@@ -21,6 +22,12 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 
 #include "quakedef.h"
 #include "d_local.h"
+#ifdef PS2_GS_PARTICLE_DEFER_RASTER
+extern int r_particle_capture_only, r_particle_software_only;
+#endif
+#ifdef PS2_GS_PARTICLE_DIRECT
+#include "ps2_gs_texture.h"
+#endif
 
 
 /*
@@ -52,6 +59,19 @@ void D_StartParticles (void)
 D_DrawParticle
 ==============
 */
+#ifdef PS2_A314P
+#include "ps2_inverse_depth.h"
+
+/* Match trunc((double)x + 0.5) even one float below a half pixel. */
+static inline int ParticlePixel(float x)
+{
+    int i = (int)x;
+    if (x < 0.0f)
+        return i + (i < 0 && (float)i - x < 0.5f);
+    return i + (x - (float)i >= 0.5f);
+}
+#endif
+
 void D_DrawParticle (particle_t *pparticle)
 {
 	vec3_t	local, transformed;
@@ -72,9 +92,15 @@ void D_DrawParticle (particle_t *pparticle)
 
 // project the point
 // FIXME: preadjust xcenter and ycenter
+#ifdef PS2_A314P
+	zi = PS2_InverseDepth(transformed[2]);
+	u = ParticlePixel(xcenter + zi * transformed[0]);
+	v = ParticlePixel(ycenter - zi * transformed[1]);
+#else
 	zi = 1.0 / transformed[2];
 	u = (int)(xcenter + zi * transformed[0] + 0.5);
 	v = (int)(ycenter - zi * transformed[1] + 0.5);
+#endif
 
 	if ((v > d_vrectbottom_particle) || 
 		(u > d_vrectright_particle) ||
@@ -95,6 +121,52 @@ void D_DrawParticle (particle_t *pparticle)
 	else if (pix > d_pix_max)
 		pix = d_pix_max;
 
+#ifdef PS2_GS_PARTICLE_DIRECT
+	#ifdef PS2_GS_PARTICLE_DEFER_RASTER
+	if (r_particle_capture_only)
+	{
+		/* Capture every projected rectangle; shared GS depth owns per-pixel
+		 * visibility. Failure rejects the entire frame, never a suffix. */
+		PS2_GS_ParticleCapture(u, v, pix, pix << d_y_aspect_shift, zi,
+			(int)pparticle->color);
+		return;
+	}
+	#endif
+	if (!r_dowarp
+		#ifdef PS2_GS_PARTICLE_DEFER_RASTER
+		&& !r_particle_software_only
+		#endif
+		)
+	{
+		int particle_height = pix << d_y_aspect_shift;
+		int px, py;
+		int fully_visible = 1;
+		int gs_owned = 0;
+		#ifdef PS2_GS_PARTICLE_DIRECT_FRAME_FIX
+		/* Direct polygon frames deliberately skip the Software edge/span pass,
+		 * so d_pzbuffer is stale there.  Let the shared GS depth buffer decide
+		 * particle visibility, matching the validated direct-sprite path. */
+		if (!r_drawpolys)
+		#endif
+		{
+		for (py = 0; py < particle_height && fully_visible; ++py)
+			for (px = 0; px < pix; ++px)
+				if (pz[py * d_zwidth + px] > izi)
+				{
+					fully_visible = 0;
+					break;
+				}
+		}
+		if (fully_visible)
+			gs_owned = PS2_GS_ParticleCapture(u, v, pix, particle_height, zi,
+				(int)pparticle->color);
+		#ifdef PS2_GS_EXCLUSIVE_OWNERSHIP
+		if (gs_owned)
+			return;
+		#endif
+	}
+#endif
+
 	switch (pix)
 	{
 	case 1:
@@ -106,6 +178,7 @@ void D_DrawParticle (particle_t *pparticle)
 			{
 				pz[0] = izi;
 				pdest[0] = pparticle->color;
+                PS2_LazyForeground(pdest + 0 - (byte *)d_viewbuffer);
 			}
 		}
 		break;
@@ -119,12 +192,14 @@ void D_DrawParticle (particle_t *pparticle)
 			{
 				pz[0] = izi;
 				pdest[0] = pparticle->color;
+                PS2_LazyForeground(pdest + 0 - (byte *)d_viewbuffer);
 			}
 
 			if (pz[1] <= izi)
 			{
 				pz[1] = izi;
 				pdest[1] = pparticle->color;
+                PS2_LazyForeground(pdest + 1 - (byte *)d_viewbuffer);
 			}
 		}
 		break;
@@ -138,18 +213,21 @@ void D_DrawParticle (particle_t *pparticle)
 			{
 				pz[0] = izi;
 				pdest[0] = pparticle->color;
+                PS2_LazyForeground(pdest + 0 - (byte *)d_viewbuffer);
 			}
 
 			if (pz[1] <= izi)
 			{
 				pz[1] = izi;
 				pdest[1] = pparticle->color;
+                PS2_LazyForeground(pdest + 1 - (byte *)d_viewbuffer);
 			}
 
 			if (pz[2] <= izi)
 			{
 				pz[2] = izi;
 				pdest[2] = pparticle->color;
+                PS2_LazyForeground(pdest + 2 - (byte *)d_viewbuffer);
 			}
 		}
 		break;
@@ -163,24 +241,28 @@ void D_DrawParticle (particle_t *pparticle)
 			{
 				pz[0] = izi;
 				pdest[0] = pparticle->color;
+                PS2_LazyForeground(pdest + 0 - (byte *)d_viewbuffer);
 			}
 
 			if (pz[1] <= izi)
 			{
 				pz[1] = izi;
 				pdest[1] = pparticle->color;
+                PS2_LazyForeground(pdest + 1 - (byte *)d_viewbuffer);
 			}
 
 			if (pz[2] <= izi)
 			{
 				pz[2] = izi;
 				pdest[2] = pparticle->color;
+                PS2_LazyForeground(pdest + 2 - (byte *)d_viewbuffer);
 			}
 
 			if (pz[3] <= izi)
 			{
 				pz[3] = izi;
 				pdest[3] = pparticle->color;
+                PS2_LazyForeground(pdest + 3 - (byte *)d_viewbuffer);
 			}
 		}
 		break;
@@ -196,6 +278,7 @@ void D_DrawParticle (particle_t *pparticle)
 				{
 					pz[i] = izi;
 					pdest[i] = pparticle->color;
+                PS2_LazyForeground(pdest + i - (byte *)d_viewbuffer);
 				}
 			}
 		}

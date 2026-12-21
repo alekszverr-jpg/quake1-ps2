@@ -310,6 +310,7 @@ extern	double		realtime;			// not bounded in any way, changed at
 void Host_ClearMemory (void);
 void Host_ServerFrame (void);
 void Host_InitCommands (void);
+qboolean Host_PS2TestLocal (void);
 void Host_Init (quakeparms_t *parms);
 void Host_Shutdown(void);
 void Host_Error (char *error, ...);
@@ -337,3 +338,5 @@ extern	cvar_t	chase_active;
 void Chase_Init (void);
 void Chase_Reset (void);
 void Chase_Update (void);
+#include "ps2_ent_profile.h"
+#include "ps2_frame_profile.h"

@@ -250,7 +250,15 @@ void CL_AdjustAngles (void)
 	{
 		cl.viewangles[YAW] -= speed*cl_yawspeed.value*CL_KeyState (&in_right);
 		cl.viewangles[YAW] += speed*cl_yawspeed.value*CL_KeyState (&in_left);
-		cl.viewangles[YAW] = anglemod(cl.viewangles[YAW]);
+#ifdef _EE
+		/* Preserve sub-step stick motion between frames. anglemod truncates
+		 * every update to 16 bits, biasing slow turns in opposite directions. */
+		if (!cls.demoplayback) {
+			if (cl.viewangles[YAW] >= 360.0f) cl.viewangles[YAW] -= 360.0f;
+			else if (cl.viewangles[YAW] < 0.0f) cl.viewangles[YAW] += 360.0f;
+		} else
+#endif
+			cl.viewangles[YAW] = anglemod(cl.viewangles[YAW]);
 	}
 	if (in_klook.state & 1)
 	{

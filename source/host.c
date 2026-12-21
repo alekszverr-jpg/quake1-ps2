@@ -20,7 +20,15 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 // host.c -- coordinates spawning and killing of local servers
 
 #include "quakedef.h"
+#include "ps2_visual_test.h"
 #include "r_local.h"
+#ifdef PS2_SCENE_BENCH
+#include "ps2_scene_bench.h"
+#endif
+#ifdef PS2_PACING_AUDIT
+#define PS2_PACING_AUDIT_IMPLEMENTATION
+#include "ps2_pacing_audit.h"
+#endif
 
 /*
 
@@ -501,9 +509,22 @@ Returns false if the time is too short to run a frame
 qboolean Host_FilterTime (float time)
 {
 	realtime += time;
+    #ifdef PS2_PACING_AUDIT
+    double pacing_input = realtime - oldrealtime;
+    #endif
 
-	if (!cls.timedemo && realtime - oldrealtime < 1.0/72.0)
+	if (!cls.timedemo && realtime - oldrealtime < 1.0/72.0
+#ifdef PS2_SCENE_BENCH
+        && !PS2_SceneBenchActive()
+#endif
+        )
+    {
+        #ifdef PS2_PACING_AUDIT
+        ps2_pacing_current.rejected++;
+        ps2_pacing_current.filter_input_ms += time * 1000.0;
+        #endif
 		return false;		// framerate is too high
+    }
 
 	host_frametime = realtime - oldrealtime;
 	oldrealtime = realtime;
@@ -518,6 +539,9 @@ qboolean Host_FilterTime (float time)
 			host_frametime = 0.001;
 	}
 	
+    #ifdef PS2_PACING_AUDIT
+    PS2_PacingAccepted(Sys_FloatTime(), pacing_input, host_frametime);
+    #endif
 	return true;
 }
 
@@ -646,6 +670,9 @@ void _Host_Frame (float time)
 // decide the simulation time
 	if (!Host_FilterTime (time))
 		return;			// don't run too fast, or packets will flood out
+#if defined(PS2_SCENE_BENCH) && defined(PS2_DEMO1_BENCHMARK)
+	CL_PS2_DemoFrameBegin();
+#endif
 		
 // get new key events
 	Sys_SendKeyEvents ();
@@ -655,6 +682,10 @@ void _Host_Frame (float time)
 
 // process console commands
 	Cbuf_Execute ();
+
+#ifdef PS2_SCENE_BENCH
+    if (PS2_SceneBenchFrame()) return;
+#endif
 
 	NET_Poll();
 
@@ -688,6 +719,9 @@ void _Host_Frame (float time)
 	host_time += host_frametime;
 
 // fetch results from server
+#ifdef PS2_VISUAL_TEST
+	if (PS2_VisualFrame()) return;
+#endif
 	if (cls.state == ca_connected)
 	{
 		CL_ReadFromServer ();
@@ -723,6 +757,9 @@ void _Host_Frame (float time)
 					pass1+pass2+pass3, pass1, pass2, pass3);
 	}
 	
+#if defined(PS2_SCENE_BENCH) && defined(PS2_DEMO1_BENCHMARK)
+	CL_PS2_DemoFrameEnd();
+#endif
 	host_framecount++;
 }
 
@@ -910,7 +947,37 @@ void Host_Init (quakeparms_t *parms)
 #endif
 	}
 
+	#if defined(PS2_LIFT_TEST)
+	Cbuf_InsertText("exec default.cfg\nviewsize 100\nfov 90\nhost_framerate 0.0166667\n"
+		"showram 0\nshowturtle 0\nshowpause 0\ncrosshair 0\nr_drawviewmodel 0\nmap e1m1\n");
+	#elif defined(PS2_A311P)
+	/* Select only a built-in demo. Keep console commands out of the host file. */
+	{
+		FILE *file = fopen("host:demo.id", "rb");
+		int demo = file ? fgetc(file) : EOF;
+		if (file) fclose(file);
+		if (demo < '1' || demo > '3') Sys_Error("A311P requires demo.id (1-3)");
+		Cbuf_InsertText(va("exec default.cfg\nviewsize 100\nfov 90\nhost_framerate 0.0166667\n"
+			"showram 0\nshowturtle 0\nshowpause 0\ncrosshair 0\ntimedemo demo%c\n", demo));
+	}
+	#elif defined(PS2_VISUAL_TEST)
+	Cbuf_InsertText("exec default.cfg\nviewsize 100\nfov 90\nhost_framerate 0.0166667\n"
+		"showram 0\nshowturtle 0\nshowpause 0\ncrosshair 0\ntimedemo demo2\n");
+	#elif defined(PS2_DEMO1_BENCHMARK)
+	/* Use the same startup settings for both test ELFs. Avoid quake.rc's
+	 * attract loop and autoexec commands competing with the timed demo. */
+	Cbuf_InsertText ("exec default.cfg\nexec config.cfg\nviewsize 100\nfov 90\n"
+		#ifdef PS2_SCENE_BENCH
+		PS2_BENCHMARK_COMMAND);
+		#else
+		"timedemo demo1\n");
+		#endif
+	#else
 	Cbuf_InsertText ("exec quake.rc\n");
+	#ifdef PS2_GS_GLQUAKE_DEBUG
+	Cbuf_AddText("bind F6 gs_compare\n");
+	#endif
+	#endif
 
 	Hunk_AllocName (0, "-HOST_HUNKLEVEL-");
 	host_hunklevel = Hunk_LowMark ();
@@ -943,7 +1010,9 @@ void Host_Shutdown(void)
 // keep Con_Printf from trying to update the screen
 	scr_disabled_for_loading = true;
 
-	Host_WriteConfiguration (); 
+	#ifndef PS2_DEMO1_BENCHMARK
+	Host_WriteConfiguration ();
+	#endif
 
 	CDAudio_Shutdown ();
 	NET_Shutdown ();

@@ -86,5 +86,16 @@ void VID_HandlePause (qboolean pause);
 #ifdef PS2_GS_WORLD_BATCH
 void VID_PS2_ViewModelCaptureBegin(void);
 void VID_PS2_ViewModelCaptureEnd(void);
+#ifdef PS2_GS_VIEWMODEL_SINGLE_COLOR
+void VID_PS2_ViewModelResolveColour(void);
+#ifdef PS2_GS_VIEWMODEL_PREFLIGHT
+void VID_PS2_ViewModelCaptureDeferred(void);
+#endif
+#endif
+void VID_PS2_EntityCaptureBegin(void);
+void VID_PS2_EntityCaptureEnd(void);
+#ifdef PS2_GS_ALIAS_DEFER_RASTER
+void VID_PS2_EntityCaptureDeferred(void);
+#endif
 #endif
 

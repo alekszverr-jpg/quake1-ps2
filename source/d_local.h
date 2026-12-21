@@ -45,6 +45,9 @@ typedef struct surfcache_s
 	unsigned			height;		// DEBUG only needed for debug
 	float				mipscale;
 	struct texture_s	*texture;	// checked for animating textures
+#ifdef PS2_SCENE_BENCH
+	unsigned texture_revision;
+#endif
 	byte				data[4];	// width*height elements
 } surfcache_t;
 
@@ -73,6 +76,11 @@ fixed16_t	bbextents, bbextentt;
 void D_DrawSpans8 (espan_t *pspans);
 void D_DrawSpans16 (espan_t *pspans);
 void D_DrawZSpans (espan_t *pspans);
+#ifdef PS2_WORLD_DEPTH_DEFER
+extern int ps2_depth_defer_status;
+void D_PS2_DepthBegin(int enabled);
+void D_PS2_DepthResolve(int accepted);
+#endif
 void Turbulent8 (espan_t *pspan);
 void D_SpriteDrawSpans (sspan_t *pspan);
 
@@ -82,6 +90,21 @@ void D_DrawSkyScans16 (espan_t *pspan);
 void R_ShowSubDiv (void);
 void (*prealspandrawer)(void);
 surfcache_t	*D_CacheSurface (msurface_t *surface, int miplevel);
+
+#ifdef PS2_GS_WORLD_CACHE_FULLBRIGHT
+extern int ps2_gs_cache_fullbright;
+#endif
+#ifdef PS2_GS_WORLD_CACHE_FLATLIGHT
+extern int ps2_gs_cache_flatlight;
+#endif
+#ifdef PS2_GS_WORLD_CACHE_HIGHCOLOR
+extern int ps2_gs_cache_highcolor;
+extern unsigned short ps2_gs_cache_highcolor_pixels[256 * 256];
+extern unsigned char ps2_gs_cache_highcolor_written[256 * 256];
+extern int ps2_gs_cache_highcolor_expected;
+extern int ps2_gs_cache_highcolor_written_count;
+extern int ps2_gs_cache_highcolor_missing;
+#endif
 
 extern int D_MipLevelForScale (float scale);
 
@@ -101,6 +124,18 @@ extern int	d_vrectx, d_vrecty, d_vrectright_particle, d_vrectbottom_particle;
 extern int	d_y_aspect_shift, d_pix_min, d_pix_max, d_pix_shift;
 
 extern pixel_t	*d_viewbuffer;
+
+#ifdef PS2_GS_ALIAS_WRITE_MASK
+/* Active only around the Software entity/view-model fallback passes.  Alias
+ * rasterizers mark actual writes so an unchanged palette index is not mistaken
+ * for transparency when the direct GS frame skips Software world colour. */
+extern byte *ps2_alias_write_mask;
+#ifdef PS2_GS_ENTITY_OVERLAY_SPARSE
+extern int ps2_alias_write_bounds_active;
+extern int ps2_alias_write_min;
+extern int ps2_alias_write_max;
+#endif
+#endif
 
 extern short	*zspantable[MAXHEIGHT];
 

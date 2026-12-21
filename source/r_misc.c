@@ -21,6 +21,9 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 
 #include "quakedef.h"
 #include "r_local.h"
+#ifdef PS2_GS_WARP_NATIVE
+#include "ps2_warp.h"
+#endif
 
 
 /*
@@ -435,7 +438,11 @@ r_refdef.viewangles[2]=    0;
 	r_oldviewleaf = r_viewleaf;
 	r_viewleaf = Mod_PointInLeaf (r_origin, cl.worldmodel);
 
-	r_dowarpold = r_dowarp;
+	r_dowarpold = r_dowarp
+#ifdef PS2_GS_WARP_NATIVE
+		|| r_native_warp_view
+#endif
+		;
 	r_dowarp = r_waterwarp.value && (r_viewleaf->contents <= CONTENTS_WATER);
 
 	if ((r_dowarp != r_dowarpold) || r_viewchanged || lcd_x.value)
@@ -493,6 +500,18 @@ r_refdef.viewangles[2]=    0;
 		r_viewchanged = false;
 	}
 
+#ifdef PS2_GS_WARP_NATIVE
+	r_native_warp_water_visible = false;
+	/* The native presenter applies the contents shift after lighting. */
+	V_SetContentsColor(r_viewleaf->contents);
+	r_native_warp_view = r_dowarp && PS2_GS_WarpCanRenderScene() &&
+		vpn[2] <= 0 &&
+		r_refdef.vrect.x == 0 && r_refdef.vrect.y == 0 &&
+		r_refdef.vrect.width > 0 && r_refdef.vrect.width <= GS_WARP_WIDTH &&
+		r_refdef.vrect.height > 0 && r_refdef.vrect.height <= GS_WARP_HEIGHT;
+	if (r_native_warp_view)
+		r_dowarp = false;
+#endif
 // start off with just the four screen edge clip planes
 	R_TransformFrustum ();
 

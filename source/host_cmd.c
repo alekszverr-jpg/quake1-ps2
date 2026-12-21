@@ -128,6 +128,36 @@ void Host_God_f (void)
 		SV_ClientPrintf ("godmode ON\n");
 }
 
+qboolean Host_PS2TestLocal (void)
+{
+	edict_t *player;
+
+	if (!sv.active || !svs.clients || !svs.clients[0].active ||
+		!svs.clients[0].edict)
+		return false;
+	player = svs.clients[0].edict;
+
+	player->v.flags = (int)player->v.flags | FL_GODMODE;
+	player->v.items = (int)player->v.items |
+		IT_SHOTGUN | IT_SUPER_SHOTGUN | IT_NAILGUN | IT_SUPER_NAILGUN |
+		IT_GRENADE_LAUNCHER | IT_ROCKET_LAUNCHER | IT_LIGHTNING | IT_AXE;
+	player->v.ammo_shells = 100;
+	player->v.ammo_nails = 200;
+	player->v.ammo_rockets = 100;
+	player->v.ammo_cells = 100;
+	if (player->v.health < 100)
+		player->v.health = 100;
+	Con_Printf ("PS2 TEST APPLIED: GOD ON, ALL WEAPONS, FULL AMMO\n");
+	return true;
+}
+
+/* Console fallback for the same single-player renderer-test setup. */
+void Host_PS2Test_f (void)
+{
+	if (!Host_PS2TestLocal())
+		Con_Printf ("PS2 TEST: local player is not active\n");
+}
+
 void Host_Notarget_f (void)
 {
 	if (cmd_source == src_command)
@@ -1881,6 +1911,7 @@ void Host_InitCommands (void)
 	Cmd_AddCommand ("status", Host_Status_f);
 	Cmd_AddCommand ("quit", Host_Quit_f);
 	Cmd_AddCommand ("god", Host_God_f);
+	Cmd_AddCommand ("ps2test", Host_PS2Test_f);
 	Cmd_AddCommand ("notarget", Host_Notarget_f);
 	Cmd_AddCommand ("fly", Host_Fly_f);
 	Cmd_AddCommand ("map", Host_Map_f);
