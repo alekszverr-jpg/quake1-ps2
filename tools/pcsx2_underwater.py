@@ -21,7 +21,8 @@ BASELINE = BUILD / "pcsx2-underwater" / "baseline-a303w"
 
 
 def build(profile, throughput=False, a305p=False, checkpoints=False, a307p=False, bsp_float=False, lift=False, a311p=False, reuse=False):
-    a320g = profile == "a320g"
+    a321r = profile == "a321r"
+    a320g = a321r or profile == "a320g"
     a319b = a320g or profile == "a319b"
     a318b = a319b or profile == "a318b"
     a317w = a318b or profile == "a317w"
@@ -88,6 +89,9 @@ def build(profile, throughput=False, a305p=False, checkpoints=False, a307p=False
     if a320g:
         command.append("--a320g")
         suffix += "-a320g"
+    if a321r:
+        command.append("--a321r")
+        suffix += "-a321r"
     if a305p:
         command.append("--a305p")
         suffix += "-a305p"
@@ -99,6 +103,7 @@ def build(profile, throughput=False, a305p=False, checkpoints=False, a307p=False
 
 
 def capture(exe, elf, directory, timeout, demo=None):
+    directory = directory.resolve()
     directory.mkdir(parents=True)
     if demo is not None:
         (directory / "demo.id").write_text(str(demo), encoding="ascii")
@@ -215,7 +220,7 @@ def main():
     parser.add_argument("--fresh-reference", action="store_true",
                         help="capture the reference again rather than using the saved A303W frames")
     args = parser.parse_args()
-    recent = ("a316l", "a317w", "a318b", "a319b", "a320g")
+    recent = ("a316l", "a317w", "a318b", "a319b", "a320g", "a321r")
     if args.reference is None and args.candidate in recent:
         args.reference = ("a315b", *recent)[recent.index(args.candidate)]
     if args.reference is None:

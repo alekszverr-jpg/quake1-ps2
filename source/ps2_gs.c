@@ -2792,6 +2792,25 @@ static void build_lightmap_probe(const gs_world_batch_surface_t *surface)
 			dynamic_lightmap);
 	}
 	#endif
+#if defined(PS2_A321R) && defined(PS2_GS_GLQUAKE_LIGHTING)
+    /* Most BSP lightmaps have a single style and no dynamic light.
+     * Hoist the invariant style, scale and ambient out of the texel loop. */
+    if (!surface->lightmap_dynamic && surface->lightmap_samples &&
+        surface->lightmap_styles[0] != 255 && surface->lightmap_styles[1] == 255)
+    {
+        const int ambient = surface->ambient_light << 8;
+        const int scale = surface->lightmap_scales[0];
+        const unsigned char *samples = surface->lightmap_samples;
+        for (i = 0; i < size; ++i)
+        {
+            int brightness = (ambient + samples[i] * scale) >> 7;
+            if (brightness > 255) brightness = 255;
+            if (brightness < 0) brightness = 0;
+            lightmap_rgba[i] = (uint32)(((255 - brightness) * 128 / 255) << 24);
+        }
+        return;
+    }
+#endif
 	for (i = 0; i < size; ++i)
 	{
 		#ifdef PS2_GS_GLQUAKE_LIGHTING
@@ -4943,15 +4962,27 @@ static int PS2_GS_WorldResourcePreflight(void)
 	}
 	#endif
 
+#ifdef PS2_A321R
+    /* Capture order is stable through finalization. Use the same first-key
+     * order as the draw index for diagnostics and residency validation. */
+    index_world_groups();
+#endif
 	for (i = 0; i < world_batch_count; ++i)
 	{
 		gs_world_batch_surface_t *surface = &world_batch[i];
 		const void *lightmap_key;
 		#ifndef PS2_GS_WORLD_SURFACE_ATLAS
 		int texture_candidate = -1;
-		int previous;
+#ifdef PS2_A321R
+        int texture_lru = -1;
+#else
+        int previous;
+#endif
 		#endif
 		int lightmap_candidate = -1;
+#ifdef PS2_A321R
+        int lightmap_lru = 0;
+#endif
 		int slot;
 
 		if (!surface->key || !surface->texture_pixels ||
@@ -4987,10 +5018,15 @@ static int PS2_GS_WorldResourcePreflight(void)
 		#ifdef PS2_GS_WORLD_SURFACE_ATLAS
 		unique_textures = 1;
 		#else
-		for (previous = 0; previous < i; ++previous)
+		#ifdef PS2_A321R
+        if (unique_textures < world_group_count &&
+            world_group_roots[unique_textures] == i)
+#else
+        for (previous = 0; previous < i; ++previous)
 			if (world_batch[previous].key == surface->key)
 				break;
 		if (previous == i)
+#endif
 			unique_textures++;
 		#endif
 		texture_stats.world_preflight_textures = unique_textures;
@@ -5006,7 +5042,14 @@ static int PS2_GS_WorldResourcePreflight(void)
             if(texture_plan_keys[slot]==surface->key &&
                (texture_plan_width[slot]!=surface->texture_width ||
                 texture_plan_height[slot]!=surface->texture_height)) texture_plan_keys[slot]=NULL;
+            #ifdef PS2_A321R
+            /* The dimensions gate above has already verified the lane. */
+            if (surface->texture_width > 256 ? slot != 0 : slot == 0) continue;
+            if (texture_lru < 0 || texture_plan_used[slot] < texture_plan_used[texture_lru])
+                texture_lru = slot;
+#else
             if(!texture_slot_fits(slot,surface->texture_width,surface->texture_height)) continue;
+#endif
             #endif
 			if (texture_plan_keys[slot] == surface->key)
 			{
@@ -5021,9 +5064,13 @@ static int PS2_GS_WorldResourcePreflight(void)
 			if (texture_candidate < 0)
 			{
                 #ifdef PS2_GS_WIDE_TEXTURE_SLOT
+                #ifdef PS2_A321R
+                texture_candidate = texture_lru;
+#else
                 for(slot=0;slot<GS_TEXTURE_CACHE_SLOTS;slot++)
                     if(texture_slot_fits(slot,surface->texture_width,surface->texture_height) &&
                        (texture_candidate<0 || texture_plan_used[slot]<texture_plan_used[texture_candidate])) texture_candidate=slot;
+#endif
                 #else
 				texture_candidate = 0;
 				for (slot = 1; slot < GS_TEXTURE_CACHE_SLOTS; ++slot)
@@ -5136,6 +5183,10 @@ static int PS2_GS_WorldResourcePreflight(void)
 		for (slot = 0; slot < lightmap_plan_slots; ++slot)
 		{
 			gs_lightmap_plan_slot_t *planned = &lightmap_plan[slot];
+#ifdef PS2_A321R
+            if (planned->last_used < lightmap_plan[lightmap_lru].last_used)
+                lightmap_lru = slot;
+#endif
 			if (planned->key == lightmap_key)
 			{
 				if (!surface->lightmap_dynamic &&
@@ -5159,11 +5210,15 @@ static int PS2_GS_WorldResourcePreflight(void)
 		{
 			if (lightmap_candidate < 0)
 			{
-				lightmap_candidate = 0;
-				for (slot = 1; slot < lightmap_plan_slots; ++slot)
+				#ifdef PS2_A321R
+                lightmap_candidate = lightmap_lru;
+#else
+                lightmap_candidate = 0;
+                for (slot = 1; slot < lightmap_plan_slots; ++slot)
 					if (lightmap_plan[slot].last_used <
 						lightmap_plan[lightmap_candidate].last_used)
 						lightmap_candidate = slot;
+#endif
 			}
 			gs_lightmap_plan_slot_t *planned =
 				&lightmap_plan[lightmap_candidate];
@@ -5285,15 +5340,23 @@ static int PS2_GS_WorldResourceResidency(void)
 	 * 24-slot cache. Execute the preflighted stream now instead of requiring
 	 * impossible simultaneous residency; every later draw touch has the same
 	 * bounded inputs and cannot fail after the atomic colour decision. */
-	for (i = 0; i < world_batch_count; ++i)
-	{
-		gs_world_batch_surface_t *surface = &world_batch[i];
-		int previous;
+	#ifdef PS2_A321R
+    for (i = 0; i < world_group_count; ++i)
+#else
+    for (i = 0; i < world_batch_count; ++i)
+#endif
+    {
+#ifdef PS2_A321R
+        gs_world_batch_surface_t *surface = &world_batch[world_group_roots[i]];
+#else
+        gs_world_batch_surface_t *surface = &world_batch[i];
+        int previous;
 		for (previous = 0; previous < i; ++previous)
 			if (world_batch[previous].key == surface->key)
 				break;
 		if (previous != i)
-			continue;
+            continue;
+#endif
 		#ifdef PS2_GS_WORLD_SURFACE_DEFER
 		if (!surface->key || !surface->texture_pixels ||
 			surface->texture_width <= 0 || surface->texture_height <= 0 ||

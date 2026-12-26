@@ -15,6 +15,7 @@ def main():
     parser.add_argument("--pcsx2", type=Path, default=Path("D:/Emulators/PCSX2/pcsx2-qtx64-avx2.exe"))
     parser.add_argument("--analyze", type=Path)
     pair = parser.add_mutually_exclusive_group()
+    pair.add_argument("--a321r", action="store_true", help="compare A320G and A321R")
     pair.add_argument("--a320g", action="store_true", help="compare A319B and A320G")
     pair.add_argument("--a319b", action="store_true", help="compare A318B and A319B")
     pair.add_argument("--a318b", action="store_true", help="compare A317W and A318B")
@@ -29,6 +30,8 @@ def main():
         versions = ("a318b", "a319b")
     if args.a320g:
         versions = ("a319b", "a320g")
+    if args.a321r:
+        versions = ("a320g", "a321r")
     root = args.analyze or BUILD / ("pcsx2-" + versions[1]) / str(time.time_ns())
     print(root, flush=True)
     if not args.analyze:

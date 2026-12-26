@@ -662,6 +662,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--hud-options", action="store_true", help="A310H gamepad crosshair and diagnostics options")
     parser.add_argument("--lift-depth", action="store_true", help="match native platform depth to snapped world planes")
     parser.add_argument("--bsp-float", action="store_true", help="use EE float comparisons in A306W BSP traversal")
+    parser.add_argument("--a321r", action="store_true", help="reduce native world resource preflight work")
     parser.add_argument("--a320g", action="store_true", help="emit paired GS world fans from unique vertices")
     parser.add_argument("--a319b", action="store_true", help="reduce brush clipping and dynamic lighting work")
     parser.add_argument("--a318b", action="store_true", help="skip redundant BSP polygon clipping passes")
@@ -1888,6 +1889,10 @@ def main() -> int:
         if not (args.a319b and args.gs_lightmap_pages_fast) or args.gs_world_dilated_depth_plane:
             raise ValueError("--a320g requires A319B fast pages without separate dilated depth")
         build_profile += "-a320g"
+    if args.a321r:
+        if not (args.a320g and args.gs_world_surface_defer and args.gs_lightmap_upload_once and args.gs_wide_texture_slot):
+            raise ValueError("--a321r requires A320G with deferred base textures and streamed lightmaps")
+        build_profile += "-a321r"
     if args.a305p:
         if not (args.demo2_throughput and args.gs_warp_native):
             raise ValueError("--a305p requires native warp DEMO2 throughput")
@@ -2645,6 +2650,8 @@ def main() -> int:
         common_flags.append("-DPS2_A319B")
     if args.a320g:
         common_flags.append("-DPS2_A320G")
+    if args.a321r:
+        common_flags.append("-DPS2_A321R")
     if args.a305p or args.a307p:
         common_flags.append("-DPS2_A305P")
     if args.benchmark_no_vsync:

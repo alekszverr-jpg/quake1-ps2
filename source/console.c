@@ -318,7 +318,9 @@ void Con_Print (char *txt)
 			Con_Linefeed ();
 		// mark time for transparent overlay
 			if (con_current >= 0)
-#if defined(PS2_VISUAL_TEST) && !defined(PS2_DEMO2_THROUGHPUT)
+#if defined(PS2_DEMO2_CHECKPOINTS)
+				con_times[con_current % NUM_CON_TIMES] = cl.mtime[0] + 1.0;
+#elif defined(PS2_VISUAL_TEST) && !defined(PS2_DEMO2_THROUGHPUT)
 				con_times[con_current % NUM_CON_TIMES] = host_time;
 #else
 				con_times[con_current % NUM_CON_TIMES] = realtime;
@@ -543,7 +545,10 @@ void Con_DrawNotify (void)
 		time = con_times[i % NUM_CON_TIMES];
 		if (time == 0)
 			continue;
-#if defined(PS2_VISUAL_TEST) && !defined(PS2_DEMO2_THROUGHPUT)
+#if defined(PS2_DEMO2_CHECKPOINTS)
+		/* Screenshot comparisons must age notifications by demo time. */
+		time = (cl.mtime[0] + 1.0) - time;
+#elif defined(PS2_VISUAL_TEST) && !defined(PS2_DEMO2_THROUGHPUT)
 		extern double ps2_visual_notify_time;
 		time = (ps2_visual_notify_time ? ps2_visual_notify_time : host_time) - time;
 #else

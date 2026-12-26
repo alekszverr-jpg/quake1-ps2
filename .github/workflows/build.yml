@@ -40,8 +40,8 @@ jobs:
       - name: Build experimental NTSC GS profile
         run: python tools/build.py --video ntsc --renderer gs --clean --jobs 2
 
-      - name: Build A320G gameplay profile
-        run: python tools/build_a320g_release.py --clean --jobs 2
+      - name: Build A321R gameplay profile
+        run: python tools/build_a321r_release.py --clean --jobs 2
 
       - name: Build PAL
         run: python tools/build.py --video pal --clean --jobs 2

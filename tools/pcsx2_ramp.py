@@ -19,6 +19,7 @@ def main():
     versions.add_argument("--a318b", action="store_true")
     versions.add_argument("--a319b", action="store_true")
     versions.add_argument("--a320g", action="store_true")
+    versions.add_argument("--a321r", action="store_true")
     args = parser.parse_args()
     out = args.analyze or BUILD / "ramp" / str(time.time_ns())
     if not args.analyze:
@@ -26,18 +27,21 @@ def main():
         suffix = "" if args.baseline else "-a316l"
         if suffix:
             cmd.append("--a316l")
-        if args.a317w or args.a318b or args.a319b or args.a320g:
+        if args.a317w or args.a318b or args.a319b or args.a320g or args.a321r:
             cmd.append("--a317w")
             suffix += "-a317w"
-        if args.a318b or args.a319b or args.a320g:
+        if args.a318b or args.a319b or args.a320g or args.a321r:
             cmd.append("--a318b")
             suffix += "-a318b"
-        if args.a319b or args.a320g:
+        if args.a319b or args.a320g or args.a321r:
             cmd.append("--a319b")
             suffix += "-a319b"
-        if args.a320g:
+        if args.a320g or args.a321r:
             cmd.append("--a320g")
             suffix += "-a320g"
+        if args.a321r:
+            cmd.append("--a321r")
+            suffix += "-a321r"
         subprocess.run([sys.executable, *cmd, "--visual-test", "--lift-test", "--ramp-test"], check=True)
         elf, = BUILD.glob(f"ntsc*visual-lift-ramp*a315b{suffix}/quake-packed.elf")
         capture(args.pcsx2.resolve(), elf, out, 120)

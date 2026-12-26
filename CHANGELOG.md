@@ -1,5 +1,16 @@
 # Changelog
 
+## v0.5.0-alpha.2 (A321R)
+
+Final experimental release. Native resource admission and single-style
+lightmap preparation are faster. DEMO3 reaches 47.24 FPS at NTSC 640x224,
+with all 1090 frames native. All 34 deterministic DEMO3 checkpoints,
+300 E1M1 world-region captures and six underwater/menu captures match
+A320G. Physical console validation remains pending.
+
+Active development is paused. See [A321R measurements](docs/A321R.md).
+
+
 ## v0.5.0-alpha.1 (A320G) - Native GS renderer
 
 Experimental NTSC 640x224 gameplay build. Native BSP and brush rendering,

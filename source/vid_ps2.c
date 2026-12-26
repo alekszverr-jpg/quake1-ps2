@@ -512,7 +512,9 @@ static void VID_DrawMetrics(void)
 	#endif
 	snprintf(line, sizeof(line),
 		#if defined(PS2_BSP_FLOAT) || defined(PS2_A307P)
-#ifdef PS2_A320G
+#ifdef PS2_A321R
+        "A321R "
+#elif defined(PS2_A320G)
         "A320G "
 #elif defined(PS2_A319B)
         "A319B "

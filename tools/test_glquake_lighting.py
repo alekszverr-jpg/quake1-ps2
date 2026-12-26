@@ -56,3 +56,8 @@ exe = out / 'test.exe'
 subprocess.run([str(cc), '-std=c99', '-O2', '-DPS2_GS_DYNAMIC_LIGHTMAPS',
                 '-DPS2_GS_GLQUAKE_LIGHTING', str(cfile), '-o', str(exe)], check=True, env=env)
 subprocess.run([str(exe)], check=True, env=env)
+optimized = out / 'a321r.exe'
+subprocess.run([str(cc), '-std=c99', '-O2', '-DPS2_A321R',
+                '-DPS2_GS_DYNAMIC_LIGHTMAPS', '-DPS2_GS_GLQUAKE_LIGHTING',
+                str(cfile), '-o', str(optimized)], check=True, env=env)
+subprocess.run([str(optimized)], check=True, env=env)
